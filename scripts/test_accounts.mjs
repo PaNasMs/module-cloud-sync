@@ -70,7 +70,7 @@ const server = await createServer({
 });
 await server.listen();
 const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH || "/opt/google/chrome/chrome",
+  executablePath: process.env.CHROME_PATH || undefined,
   headless: true,
   args: ["--no-sandbox"],
 });
