@@ -190,5 +190,6 @@
   "accounts": "Accounts",
   "taskCount": "Tasks: {{count}}",
   "selectionUnavailable": "Selected account or task is unavailable",
-  "chooseSelection": "Choose an account or task from the navigation."
+  "chooseSelection": "Choose an account or task from the navigation.",
+  "transferSizeMismatch": "A transferred file failed its size check. The task will retry automatically."
 }
