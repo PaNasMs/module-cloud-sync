@@ -6,4 +6,5 @@ mkdir -p dist/bin
 go test -tags pam ./...
 go build -trimpath -tags pam -o dist/bin/server ./cmd/server
 npm test
+python3 scripts/test_package.py
 python3 scripts/package.py
