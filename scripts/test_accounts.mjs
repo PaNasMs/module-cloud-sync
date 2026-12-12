@@ -407,6 +407,81 @@ async function accountButton(test, label) {
 
 try {
   for (const lang of languages)
+    for (const { theme, surface } of themes) {
+      const test = await setup({
+        lang,
+        theme,
+        surface,
+        width: surface === "solid" ? 320 : 1440,
+        account: accountTwo,
+        sync: "account:" + accountTwo,
+      });
+      await test.page
+        .getByRole("button", { name: test.text.addTask, exact: true })
+        .last()
+        .press("Enter");
+      const dialog = test.page.getByRole("dialog");
+      const local = dialog.locator(".folder-field-trigger").nth(1);
+      await local.press("Enter");
+      const list = dialog.locator(".folder-picker-list");
+      const choose = dialog.locator(".folder-picker-footer button");
+      await expect(dialog.locator(".folder-picker-tree")).toHaveCount(1);
+      await expect(
+        list.getByText("Restricted").locator("xpath=ancestor::button"),
+      ).toBeDisabled();
+      await list.getByRole("button", { name: "Offline" }).press("Enter");
+      await expect(dialog).toContainText("Folder offline");
+      await expect(choose).toBeDisabled();
+      await dialog
+        .locator(".folder-picker-heading button")
+        .first()
+        .press("Enter");
+      await list.getByRole("button", { name: "Read only" }).press("Enter");
+      await expect(choose).toBeDisabled();
+      await test.page.keyboard.press("Escape");
+      await expect(local).toBeFocused();
+      await local.press("Enter");
+      await list
+        .getByRole("button", { name: test.text.homeFolder, exact: true })
+        .press("Enter");
+      const name = "Long".repeat(40);
+      await list.getByRole("button", { name }).press("Enter");
+      await expect(choose).toBeEnabled();
+      await expect(dialog.locator(".folder-picker-footer span")).toHaveText(
+        "/home/fixture/" + name,
+      );
+      assert.ok(
+        await dialog
+          .locator(".folder-picker")
+          .evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+      );
+      await choose.press("Enter");
+      await expect(local).toBeFocused();
+      await expect(local).toContainText("/home/fixture/" + name);
+      await expect(dialog).toContainText(labelTwo);
+      assert.deepEqual((await apiState(test)).writes, []);
+      await local.press("Enter");
+      await dialog.locator(".cloud-new-folder input").fill("Draft");
+      await dialog.locator(".cloud-new-folder button").press("Enter");
+      await expect(dialog.locator(".folder-picker-footer span")).toHaveText(
+        "/home/fixture/" + name + "/Draft",
+      );
+      await choose.press("Enter");
+      await expect(local).toContainText("/home/fixture/" + name + "/Draft");
+      assert.deepEqual(
+        (await apiState(test)).writes.map((w) => w.body),
+        [
+          {
+            action: "local.mkdir",
+            path: "/home/fixture/" + name,
+            name: "Draft",
+          },
+        ],
+      );
+      await test.page.close();
+    }
+  console.log("PASS UX23 local folder policy, keyboard, draft and creation");
+  for (const lang of languages)
     for (const { theme, surface } of themes)
       for (const account of [false, true]) {
         const test = await setup({
@@ -728,12 +803,8 @@ try {
       .getByRole("button", { name: test.text.selectFolder, exact: true })
       .click();
     await wizard.locator(".folder-field-trigger").nth(1).click();
-    await expect(wizard.locator(".cloud-tree-name")).toBeVisible();
-    await wizard.locator(".cloud-tree-name").click();
-    await wizard
-      .locator(".modal-footer")
-      .getByRole("button", { name: test.text.selectFolder, exact: true })
-      .click();
+    await wizard.locator(".folder-picker-list").getByRole("button", {name: test.text.homeFolder, exact: true}).click();
+    await wizard.locator(".folder-picker-footer button").click();
     await expect(
       wizard.getByRole("button", { name: test.text.next, exact: true }),
     ).toBeEnabled();
