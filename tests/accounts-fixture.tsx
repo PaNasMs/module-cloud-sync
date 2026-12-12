@@ -210,6 +210,10 @@ const fixture: FixtureState = {
 };
 window.cloudAccountFixture = fixture;
 
+let offline = true;
+window.addEventListener("fixture-reconnect", () => {
+  offline = false;
+});
 window.fetch = async (input, init) => {
   const raw =
     typeof input === "string"
@@ -263,7 +267,7 @@ window.fetch = async (input, init) => {
           folders: [],
           selectable: true,
         });
-      if (body.path === "/mnt/offline")
+      if (offline && body.path === "/mnt/offline")
         return Response.json({ error: "Folder offline" });
       if (body.path === "/mnt/readonly")
         return Response.json({ folders: [], selectable: false });

@@ -432,6 +432,12 @@ try {
       await list.getByRole("button", { name: "Offline" }).press("Enter");
       await expect(dialog).toContainText("Folder offline");
       await expect(choose).toBeDisabled();
+      await test.page.evaluate(() =>
+        window.dispatchEvent(new Event("fixture-reconnect")),
+      );
+      await dialog.locator(".folder-picker > button").press("Enter");
+      await expect(choose).toBeEnabled();
+      await expect(dialog).not.toContainText("Folder offline");
       await dialog
         .locator(".folder-picker-heading button")
         .first()
