@@ -408,6 +408,66 @@ async function accountButton(test, label) {
 try {
   for (const lang of languages)
     for (const { theme, surface } of themes)
+      for (const account of [false, true]) {
+        const test = await setup({
+          lang,
+          theme,
+          surface,
+          width: surface === "solid" ? 320 : 1440,
+          account: accountTwo,
+          sync: account ? `account:${accountTwo}` : taskTwo,
+        });
+        if (account) {
+          await test.mutate("removeTask", taskTwo);
+          await test.refresh();
+        }
+        const label = account ? test.text.disconnect : test.text.removeTask;
+        const trigger = test.page.getByRole("button", {
+          name: label,
+          exact: true,
+        });
+        await expect(trigger).toBeEnabled();
+        await trigger.press("Enter");
+        const dialog = test.page.getByRole("dialog");
+        await test.page.evaluate(() => {
+          window.cloudAccountFixture.rejectRemoval = true;
+        });
+        const submit = dialog.getByRole("button", { name: label, exact: true });
+        await submit.press("Enter");
+        await expect
+          .poll(async () => (await test.fixtureState()).writes.length)
+          .toBe(1);
+        await expect(dialog.getByRole("alert")).toContainText(
+          "Fixture access denied",
+        );
+        await expect(
+          dialog.getByText(account ? labelTwo : taskNameTwo, { exact: true }),
+        ).toBeVisible();
+        const retry = dialog.getByRole("button", {
+          name: account ? test.text.retryDisconnect : test.text.retryRemove,
+          exact: true,
+        });
+        await expect(retry).toBeVisible();
+        assert.ok(
+          await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1),
+        );
+        await retry.press("Enter");
+        await expect(dialog).toHaveCount(0);
+        const expected = {
+          action: account ? "account.remove" : "task.remove",
+          id: account ? accountTwo : taskTwo,
+        };
+        assert.deepEqual(
+          (await test.fixtureState()).writes.map((w) => w.body),
+          [expected, expected],
+        );
+        await assertClean(test, 2);
+        await test.page.close();
+      }
+  console.log("PASS UX16 removal rejection and retry");
+
+  for (const lang of languages)
+    for (const { theme, surface } of themes)
       for (const width of widths) {
         const test = await setup({
           lang,

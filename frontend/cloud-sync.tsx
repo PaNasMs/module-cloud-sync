@@ -409,9 +409,18 @@ export function CloudSyncPage() {
   const [folders, setFolders] = useState<{ name: string; path: string }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [confirm, setConfirm] = useState<{ action: string; id: string } | null>(
-    null,
-  );
+  const [confirm, setConfirm] = useState<{
+    action: "account.remove" | "task.remove";
+    id: string;
+    name: string;
+    failure?: string;
+    uncertain?: boolean;
+  } | null>(null);
+  const disconnecting = confirm?.action === "account.remove";
+  const targetPresent = disconnecting
+    ? state.accounts.some(item => item.id === confirm?.id)
+    : state.tasks.some(item => item.id === confirm?.id);
+  const removalLabel = tr(disconnecting ? "disconnect" : "removeTask");
 
   const connectionsQuery = useQuery({
     queryKey: ["external-connections"],
@@ -444,7 +453,13 @@ export function CloudSyncPage() {
         select(nextTask?.account ?? nextAccount?.id ?? "", nextTask?.id);
       }
     } catch (e) {
-      if (mounted.current) setError((e as Error).message);
+      if (!mounted.current) return;
+      if (confirm && body.action === confirm.action) {
+        const status = (e as { status?: number }).status;
+        const uncertain = status === 0 || status === 408 || (status !== undefined && status >= 500);
+        setConfirm({ ...confirm, failure: (e as Error).message, uncertain });
+        if (uncertain) void query.refetch();
+      } else setError((e as Error).message);
     } finally {
       if (mounted.current) setBusy(false);
     }
@@ -690,6 +705,7 @@ export function CloudSyncPage() {
                               setConfirm({
                                 action: "task.remove",
                                 id: selectedTask.id,
+                                name: selectedTask.name,
                               })
                             }
                           >
@@ -790,6 +806,7 @@ export function CloudSyncPage() {
                           setConfirm({
                             action: "account.remove",
                             id: account.id,
+                            name: account.label,
                           })
                         }
                       >
@@ -1241,12 +1258,15 @@ export function CloudSyncPage() {
           <Dialog.Overlay className="dialog-overlay" />
           <DialogContent
             busy={busy}
+            message={tr(disconnecting ? "disconnecting" : "removingTask")}
             className="settings-dialog confirm-dialog"
             header={
               <>
                 {" "}
-                <Dialog.Title>{tr("removeConfirm")}</Dialog.Title>
+                <Dialog.Title>{removalLabel}</Dialog.Title>
                 <Dialog.Description>
+                  <strong style={{ overflowWrap: "anywhere" }}>{confirm?.name}</strong>
+                  <br />
                   {tr("preserveFiles")}
                 </Dialog.Description>{" "}
               </>
@@ -1262,17 +1282,25 @@ export function CloudSyncPage() {
                 </Button>
                 <Button
                   className="danger"
-                  disabled={busy}
-                  onClick={() => confirm && void perform(confirm)}
+                  disabled={busy || !targetPresent || confirm?.uncertain || query.isError}
+                  onClick={() => confirm && void perform({ action: confirm.action, id: confirm.id })}
                 >
-                  {tr(confirm?.action === "account.remove" ? "disconnect" : "removeTask")}
+                  {confirm?.failure ? tr(disconnecting ? "retryDisconnect" : "retryRemove") : removalLabel}
                 </Button>
               </div>
             }
             variant="compact"
             intent="confirm"
             dirty={false}
-          ></DialogContent>
+          >
+            {!busy && confirm && (
+              !targetPresent || query.isError || confirm.uncertain ? (
+                <Notice error>{confirm.failure} {tr("checkRemoval")}</Notice>
+              ) : confirm.failure && (
+                <Notice error>{confirm.failure}</Notice>
+              )
+            )}
+          </DialogContent>
         </Dialog.Portal>
       </Dialog.Root>
     </WaitingSurface>

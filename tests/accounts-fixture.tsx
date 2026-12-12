@@ -37,6 +37,7 @@ type Task = {
 type FixtureState = {
   accounts: Account[];
   tasks: Task[];
+  rejectRemoval?: boolean;
   writes: { body: Record<string, unknown> }[];
   apiErrors: string[];
   refresh: () => Promise<void>;
@@ -257,6 +258,13 @@ window.fetch = async (input, init) => {
       return Response.json({ folders: [], selectable: true });
     }
     fixture.writes.push({ body: structuredClone(body) });
+    if (
+      fixture.rejectRemoval &&
+      ["task.remove", "account.remove"].includes(String(body.action))
+    ) {
+      fixture.rejectRemoval = false;
+      return Response.json({ error: "Fixture access denied" }, { status: 409 });
+    }
     if (body.action === "task.remove") {
       if (nextActionGate) {
         const gate = nextActionGate;
