@@ -1,4 +1,4 @@
-import { DialogContent, WaitingSurface } from "@panasms/ui";
+import { ModuleFolderPicker, DialogContent, WaitingSurface } from "@panasms/ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -8,7 +8,6 @@ import {
   mdiDropbox,
   mdiGithub,
   mdiArrowUp,
-  mdiChevronRight,
   mdiChevronDown,
   mdiHomeOutline,
   mdiHarddisk,
@@ -188,10 +187,24 @@ type FolderListing = {
   roots?: FolderNode[];
   selectable: boolean;
 };
+const localSource = {
+  id: "cloud-sync",
+  async list(path: string) {
+    const data = await api<FolderListing>({ action: "local.folders", path });
+    return {
+      ...data,
+      roots: data.roots?.map((row) => ({
+        ...row,
+        name: row.kind === "home" ? tr("homeFolder") : row.name,
+        reason: row.reason ? tr("unavailableVolume") : undefined,
+      })),
+    };
+  },
+};
 function LocalPath({ path }: { path: string }) {
   const roots = useQuery({
-    queryKey: ["cloud-local-tree", "roots"],
-    queryFn: () => api<FolderListing>({ action: "local.folders", path: "" }),
+    queryKey: ["folder-picker", "module", localSource.id, ""],
+    queryFn: () => localSource.list(""),
     staleTime: 30000,
   });
   const root = roots.data?.roots
@@ -210,133 +223,6 @@ function LocalPath({ path }: { path: string }) {
       )}
       <span>{parts.join(" / ")}</span>
     </p>
-  );
-}
-function LocalFolderBranch({
-  node,
-  selected,
-  onSelect,
-}: {
-  node: FolderNode;
-  selected: string;
-  onSelect: (path: string) => void;
-}) {
-  const [expanded, setExpanded] = useState(false);
-  useEffect(() => {
-    if (selected === node.path || selected.startsWith(node.path + "/"))
-      setExpanded(true);
-  }, [selected, node.path]);
-  const data = useQuery({
-    queryKey: ["cloud-local-tree", node.path],
-    queryFn: () =>
-      api<FolderListing>({ action: "local.folders", path: node.path }),
-    enabled: expanded && !node.reason,
-  });
-  const title = node.kind === "home" ? tr("homeFolder") : node.name;
-  return (
-    <li>
-      <div className="cloud-tree-row" data-selected={selected === node.path}>
-        <Button
-          type="button"
-          disabled={!!node.reason}
-          title={
-            tr(expanded ? "collapseFolder" : "expandFolder") + " · " + title
-          }
-          aria-label={
-            tr(expanded ? "collapseFolder" : "expandFolder") + " · " + title
-          }
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          <Icon path={expanded ? mdiChevronDown : mdiChevronRight} />
-        </Button>
-        <button
-          type="button"
-          className="cloud-tree-name"
-          disabled={!!node.reason}
-          title={node.path}
-          aria-current={selected === node.path ? "true" : undefined}
-          onClick={() => {
-            setExpanded(true);
-            onSelect(node.path);
-          }}
-        >
-          <Icon
-            path={
-              node.kind === "home"
-                ? mdiHomeOutline
-                : node.kind === "volume"
-                  ? mdiHarddisk
-                  : mdiFolderOutline
-            }
-          />
-          <span>
-            {title}
-            {node.kind && <small>{node.path}</small>}
-          </span>
-        </button>
-      </div>
-      {node.reason && (
-        <p className="cloud-tree-note">{tr("unavailableVolume")}</p>
-      )}
-      {expanded && !node.reason && (
-        <ul>
-          {data.isPending ? (
-            <li className="cloud-tree-note">{tr("working")}</li>
-          ) : data.error ? (
-            <li>
-              <Notice error>{data.error.message}</Notice>
-            </li>
-          ) : data.data?.folders.length ? (
-            data.data.folders.map((child) => (
-              <LocalFolderBranch
-                key={child.path}
-                node={child}
-                selected={selected}
-                onSelect={onSelect}
-              />
-            ))
-          ) : (
-            <li className="cloud-tree-note">{tr("noFolders")}</li>
-          )}
-        </ul>
-      )}
-    </li>
-  );
-}
-function LocalFolderTree({
-  selected,
-  onSelect,
-}: {
-  selected: string;
-  onSelect: (path: string) => void;
-}) {
-  const data = useQuery({
-    queryKey: ["cloud-local-tree", "roots"],
-    queryFn: () => api<FolderListing>({ action: "local.folders", path: "" }),
-  });
-  return (
-    <div className="cloud-local-tree">
-      {data.isPending && <p>{tr("working")}</p>}
-      {data.error && <Notice error>{data.error.message}</Notice>}
-      {["home", "volume"].map((kind) => (
-        <section key={kind}>
-          <h3>{tr(kind === "home" ? "quickPlaces" : "volumes")}</h3>
-          <ul>
-            {data.data?.roots
-              ?.filter((root) => root.kind === kind)
-              .map((root) => (
-                <LocalFolderBranch
-                  key={root.kind + root.path}
-                  node={root}
-                  selected={selected}
-                  onSelect={onSelect}
-                />
-              ))}
-          </ul>
-        </section>
-      ))}
-    </div>
   );
 }
 export function CloudSyncPage() {
@@ -398,7 +284,7 @@ export function CloudSyncPage() {
   const [remoteChosen, setRemoteChosen] = useState(false);
   const [picker, setPicker] = useState<"local" | "remote" | null>(null);
   const [browsePath, setBrowsePath] = useState("");
-  const [canChoose, setCanChoose] = useState(false);
+  const localTrigger = useRef<HTMLButtonElement>(null);
   const [folderName, setFolderName] = useState("");
   const [newAccount, setNewAccount] = useState(false);
   const [connectionId, setConnectionId] = useState("");
@@ -521,21 +407,34 @@ export function CloudSyncPage() {
   }
   const chosenAccount = state.accounts.find((a) => a.id === taskAccount);
   const isGitHub = chosenAccount?.provider === "github";
+  function navigateLocal(path: string) {
+    setBrowsePath(path);
+    setFolderName("");
+    setError("");
+  }
+  function leavePicker() {
+    if (picker === "local") requestAnimationFrame(() => localTrigger.current?.focus());
+    setError("");
+    setPicker(null);
+  }
   async function browse(kind: "local" | "remote", path: string) {
+    if (kind === "local") {
+      navigateLocal(path);
+      setPicker(kind);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       const data = await api<{
         folders: { name: string; path: string }[];
-        selectable?: boolean;
       }>({
-        action: kind === "local" ? "local.folders" : "folders",
+        action: "folders",
         account: taskAccount,
         path,
       });
       setBrowsePath(path);
       setFolders(data.folders);
-      setCanChoose(kind === "remote" || !!data.selectable);
       setPicker(kind);
       setFolderName("");
     } catch (e) {
@@ -553,8 +452,8 @@ export function CloudSyncPage() {
         path: browsePath,
         name: folderName,
       });
-      await queryClient.invalidateQueries({ queryKey: ["cloud-local-tree"] });
-      await browse("local", result.path);
+      await queryClient.invalidateQueries({ queryKey: ["folder-picker", "module", localSource.id] });
+      navigateLocal(result.path);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -871,7 +770,7 @@ export function CloudSyncPage() {
               // The folder picker is an inner view of the wizard: Escape returns to the form.
               if (picker && !busy) {
                 event.preventDefault();
-                setPicker(null);
+                leavePicker();
               }
             }}
             dirty={
@@ -899,23 +798,22 @@ export function CloudSyncPage() {
                 {picker ? (
                   <>
                     {" "}
-                    <Button onClick={() => setPicker(null)} disabled={busy}>
+                    <Button onClick={leavePicker} disabled={busy}>
                       {tr("cancel")}
                     </Button>
-                    <Button
-                      className="primary"
-                      disabled={busy || !canChoose}
-                      onClick={() => {
-                        if (picker === "local") setLocal(browsePath);
-                        else {
+                    {picker === "remote" && (
+                      <Button
+                        className="primary"
+                        disabled={busy}
+                        onClick={() => {
                           setRemote(browsePath);
                           setRemoteChosen(true);
-                        }
-                        setPicker(null);
-                      }}
-                    >
-                      {tr("selectFolder")}
-                    </Button>{" "}
+                          leavePicker();
+                        }}
+                      >
+                        {tr("selectFolder")}
+                      </Button>
+                    )}
                   </>
                 ) : (
                   <>
@@ -972,62 +870,18 @@ export function CloudSyncPage() {
               </ol>
             )}
             {error && <Notice error>{error}</Notice>}
-            {picker ? (
-              <div className="folder-picker">
-                <div className="folder-picker-heading">
-                  {picker === "remote" && (
-                    <>
-                      <Button
-                        title={tr("up")}
-                        aria-label={tr("up")}
-                        disabled={busy || !browsePath}
-                        onClick={() =>
-                          void browse(
-                            picker,
-                            browsePath.split("/").slice(0, -1).join("/"),
-                          )
-                        }
-                      >
-                        <Icon path={mdiArrowUp} />
-                      </Button>
-                    </>
-                  )}
-                  <strong>
-                    {picker === "local" ? tr("local") : (chosenAccount?.provider === "dropbox" ? "Dropbox" : "Google Drive")}
-                  </strong>
-                  <span className="cloud-break">
-                    {browsePath ||
-                      tr(picker === "local" ? "locations" : "cloudRoot")}
-                  </span>
-                </div>
-                {picker === "local" ? (
-                  <LocalFolderTree
-                    selected={browsePath}
-                    onSelect={(path) => void browse("local", path)}
-                  />
-                ) : (
-                  <>
-                    {" "}
-                    <ul className="folder-picker-list">
-                      {folders.map((f) => (
-                        <li key={f.path}>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void browse(picker, f.path)}
-                          >
-                            <Icon path={mdiFolderOutline} />
-                            <span>{f.name}</span>
-                          </button>
-                        </li>
-                      ))}
-                      {!folders.length && (
-                        <li className="folder-empty">{tr("noFolders")}</li>
-                      )}
-                    </ul>
-                  </>
-                )}
-                {picker === "local" && canChoose && (
+            {picker === "local" ? (
+              ModuleFolderPicker ? (
+                <ModuleFolderPicker
+                  source={localSource}
+                  path={browsePath}
+                  onNavigate={navigateLocal}
+                  onChoose={(path) => {
+                    setLocal(path);
+                    leavePicker();
+                  }}
+                  unavailable={tr("server9")}
+                >
                   <div className="cloud-new-folder">
                     <label>
                       {tr("folderName")}
@@ -1051,7 +905,41 @@ export function CloudSyncPage() {
                       <Icon path={mdiPlus} />
                     </Button>
                   </div>
-                )}
+                </ModuleFolderPicker>
+              ) : (
+                <Notice error>{tr("updateCore")}</Notice>
+              )
+            ) : picker === "remote" ? (
+              <div className="folder-picker cloud-remote">
+                <div className="folder-picker-heading">
+                  <Button
+                    title={tr("up")}
+                    aria-label={tr("up")}
+                    disabled={busy || !browsePath}
+                    onClick={() => void browse(picker, browsePath.split("/").slice(0, -1).join("/"))}
+                  >
+                    <Icon path={mdiArrowUp} />
+                  </Button>
+                  <strong>{chosenAccount?.provider === "dropbox" ? "Dropbox" : "Google Drive"}</strong>
+                  <span className="cloud-break">{browsePath || tr("cloudRoot")}</span>
+                </div>
+                <ul className="folder-picker-list">
+                  {folders.map((f) => (
+                    <li key={f.path}>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void browse(picker, f.path)}
+                      >
+                        <Icon path={mdiFolderOutline} />
+                        <span>{f.name}</span>
+                      </button>
+                    </li>
+                  ))}
+                  {!folders.length && (
+                    <li className="folder-empty">{tr("noFolders")}</li>
+                  )}
+                </ul>
               </div>
             ) : (
               <form
@@ -1185,6 +1073,7 @@ export function CloudSyncPage() {
                         <div className="folder-field" key={kind}>
                           <span className="field-label">{tr(kind)}</span>
                           <button
+                            ref={kind === "local" ? localTrigger : undefined}
                             className="folder-field-trigger"
                             type="button"
                             onClick={() =>

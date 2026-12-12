@@ -210,6 +210,10 @@ const fixture: FixtureState = {
 };
 window.cloudAccountFixture = fixture;
 
+let offline = true;
+window.addEventListener("fixture-reconnect", () => {
+  offline = false;
+});
 window.fetch = async (input, init) => {
   const raw =
     typeof input === "string"
@@ -251,13 +255,34 @@ window.fetch = async (input, init) => {
         return Response.json({
           roots: [
             { name: "Fixture home", path: "/home/fixture", kind: "home" },
+            {
+              name: "Restricted",
+              path: "/mnt/restricted",
+              kind: "volume",
+              reason: "denied",
+            },
+            { name: "Offline", path: "/mnt/offline", kind: "volume" },
+            { name: "Read only", path: "/mnt/readonly", kind: "volume" },
           ],
           folders: [],
           selectable: true,
         });
-      return Response.json({ folders: [], selectable: true });
+      if (offline && body.path === "/mnt/offline")
+        return Response.json({ error: "Folder offline" });
+      if (body.path === "/mnt/readonly")
+        return Response.json({ folders: [], selectable: false });
+      const name = "Long".repeat(40);
+      return Response.json({
+        folders:
+          body.path === "/home/fixture"
+            ? [{ name, path: "/home/fixture/" + name }]
+            : [],
+        selectable: true,
+      });
     }
     fixture.writes.push({ body: structuredClone(body) });
+    if (body.action === "local.mkdir")
+      return Response.json({ path: body.path + "/" + body.name });
     if (
       fixture.rejectRemoval &&
       ["task.remove", "account.remove"].includes(String(body.action))
