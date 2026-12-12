@@ -1,14 +1,19 @@
-import struct, subprocess, hashlib, json, os, pathlib, re, zipfile
+import subprocess, hashlib, json, os, pathlib, re, zipfile
 root = pathlib.Path(__file__).resolve().parents[1]
 m = json.loads((root / 'manifest.json').read_text())
 arch = subprocess.check_output(['go', 'env', 'GOARCH'], text=True).strip()
-assert arch in ('arm64', 'amd64'), 'Unsupported module architecture'
+if arch not in ('arm64', 'amd64'):
+    raise ValueError('Unsupported module architecture')
+if (root / 'dist').is_symlink():
+    raise ValueError('Unexpected dist symlink')
 server = root / 'dist/bin/server'
 if server.is_symlink() or server.parent.is_symlink():
     raise ValueError('Unexpected server symlink')
 server_bytes = server.read_bytes()
-header = server_bytes[:20]
-assert header[:6] == b'\x7fELF\x02\x01' and len(header) == 20 and struct.unpack('<H', header[18:20])[0] == {'arm64':183, 'amd64':62}[arch], 'Binary architecture does not match build target'
+if (len(server_bytes) < 64 or server_bytes[:7] != b'\x7fELF\x02\x01\x01'
+        or int.from_bytes(server_bytes[16:18], 'little') not in (2, 3)
+        or int.from_bytes(server_bytes[18:20], 'little') != {'arm64': 183, 'amd64': 62}[arch]):
+    raise ValueError('Expected an ELF executable for the build architecture')
 m['architecture'] = arch
 assert os.environ.get('GITHUB_REF_TYPE') != 'tag' or os.environ['GITHUB_REF_NAME'] == 'v'+m['version'], 'Tag must match manifest version'
 payload = {
@@ -27,8 +32,16 @@ for path in sorted(ui.rglob('*')):
         if path.suffix.lower() in {'.py', '.pyc', '.pyo'} or '__pycache__' in path.parts or re.match(rb'^#![^\r\n]*\bpython(?:[23](?:\.\d+)*)?\b', data):
             raise ValueError(f'Unexpected Python file in UI: {path}')
         payload[path.relative_to(root / 'dist').as_posix()] = data
-payload['backend/authorize.go'] = (root / 'tools/authorize.go').read_bytes()
+helper = root / 'tools/authorize.go'
+if helper.is_symlink() or helper.parent.is_symlink():
+    raise ValueError('Unexpected authorization helper symlink')
+payload['backend/authorize.go'] = helper.read_bytes()
 m['files'] = {name:hashlib.sha256(data).hexdigest() for name,data in payload.items()}
-with zipfile.ZipFile(root/'dist'/(m['id']+'-'+m['version']+'-'+arch+'.unsigned.zip'),'w',zipfile.ZIP_DEFLATED) as z:
- z.writestr('manifest.json',json.dumps(m,sort_keys=True,separators=(',',':'),ensure_ascii=False))
- for name,data in sorted(payload.items()):z.writestr(name,data)
+dest = root / 'dist' / f"{m['id']}-{m['version']}-{arch}.unsigned.zip"
+with zipfile.ZipFile(dest, 'w', zipfile.ZIP_DEFLATED) as archive:
+    manifest = json.dumps(m, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    for name, data in [('manifest.json', manifest), *sorted(payload.items())]:
+        entry = zipfile.ZipInfo(name)
+        entry.create_system = 3
+        entry.external_attr = (0o100755 if name == 'bin/server' else 0o100644) << 16
+        archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
