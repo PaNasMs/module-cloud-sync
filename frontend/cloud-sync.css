@@ -245,3 +245,17 @@
 .cloud-exclusions summary {
   cursor: pointer;
 }
+
+.cloud-policy,
+.cloud-policy label {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.cloud-policy select {
+  max-width: 100%;
+  min-width: 0;
+}
+.cloud-policy button {
+  justify-self: start;
+}

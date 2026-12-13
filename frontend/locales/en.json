@@ -205,5 +205,15 @@
   "duplicateWarning": "Skipped duplicate cloud paths. Rename the duplicates in the cloud to include them in the next sync.",
   "unsafeDuplicates": "Cloud paths cannot be isolated safely. Rename the duplicate items in the cloud and retry.",
   "diagnosticRetry": "Cloud Sync could not identify the failure. It will check the folders and retry automatically.",
-  "diagnosticStop": "Cloud Sync could not recover after repeated checks. Check folder access and free space, then retry."
+  "diagnosticStop": "Cloud Sync could not recover after repeated checks. Check folder access and free space, then retry.",
+  "conflictPolicy": "When both copies change",
+  "keepBoth": "Keep both versions",
+  "preferCloud": "Prefer the cloud version",
+  "preferLocal": "Prefer the NAS version",
+  "policyHelp": "Applies to future two-way syncs for this account. If you choose a preferred version, the NAS saves the other copy in .panasms-cloud-conflicts.",
+  "savePolicy": "Save",
+  "policyUnconfirmed": "Could not confirm the saved preference. Check the account and try again.",
+  "conflictStopped": "Cloud Sync could not safely resolve a conflict. Check both versions and the .panasms-cloud-conflicts folder on the NAS.",
+  "conflictArchived": "Cloud Sync applied the account preference and saved the other version in .panasms-cloud-conflicts on the NAS.",
+  "invalidPolicy": "Invalid conflict preference."
 }

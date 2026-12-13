@@ -286,5 +286,17 @@
   {
     "key": "diagnosticStop",
     "en": "Cloud Sync could not recover after repeated checks. Check folder access and free space, then retry."
+  },
+  {
+    "key": "conflictStopped",
+    "en": "Cloud Sync could not safely resolve a conflict. Check both versions and the .panasms-cloud-conflicts folder on the NAS."
+  },
+  {
+    "key": "conflictArchived",
+    "en": "Cloud Sync applied the account preference and saved the other version in .panasms-cloud-conflicts on the NAS."
+  },
+  {
+    "key": "invalidPolicy",
+    "en": "Invalid conflict preference."
   }
 ]

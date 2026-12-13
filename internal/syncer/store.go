@@ -16,6 +16,7 @@ import (
 )
 
 type Account struct {
+	Policy   string `json:"conflictPolicy"`
 	ID       string `json:"id"`
 	Provider string `json:"provider"`
 	Label    string `json:"label"`
@@ -141,6 +142,7 @@ func Open(root, runtime, owner string, broker Broker) (*Engine, error) {
 	db.SetMaxOpenConns(1)
 	schema := `CREATE TABLE IF NOT EXISTS accounts(id TEXT PRIMARY KEY,provider TEXT NOT NULL,label TEXT NOT NULL,identity TEXT NOT NULL,cursor TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',grant_id TEXT NOT NULL DEFAULT '',owner TEXT NOT NULL DEFAULT '');
  CREATE TABLE IF NOT EXISTS tasks(id TEXT PRIMARY KEY,account TEXT NOT NULL REFERENCES accounts(id),name TEXT NOT NULL,local TEXT NOT NULL,remote TEXT NOT NULL,direction TEXT NOT NULL,mount TEXT NOT NULL,paused INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'queued',dirty INTEGER NOT NULL DEFAULT 1,initialized INTEGER NOT NULL DEFAULT 0,snapshot TEXT NOT NULL DEFAULT '',error TEXT NOT NULL DEFAULT '',last_sync INTEGER NOT NULL DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS conflict_policies(account TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,policy TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS exclusions(task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,paths TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS git_tasks(task TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,repository_id INTEGER NOT NULL,interval_minutes INTEGER NOT NULL DEFAULT 15,next_check INTEGER NOT NULL DEFAULT 0,branch TEXT NOT NULL DEFAULT '');
  CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY,task TEXT,at INTEGER NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL);`
@@ -213,7 +215,7 @@ ALTER TABLE tasks ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0;`)
 }
 func (e *Engine) Close() error { return e.DB.Close() }
 func (e *Engine) accounts() ([]Account, error) {
-	rows, err := e.DB.Query("SELECT id,provider,label,identity,cursor,error,grant_id,owner FROM accounts")
+	rows, err := e.DB.Query("SELECT id,provider,label,identity,cursor,error,grant_id,owner,COALESCE((SELECT policy FROM conflict_policies WHERE account=accounts.id),'both') FROM accounts")
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +223,7 @@ func (e *Engine) accounts() ([]Account, error) {
 	out := []Account{}
 	for rows.Next() {
 		var a Account
-		if err = rows.Scan(&a.ID, &a.Provider, &a.Label, &a.Identity, &a.Cursor, &a.Error, &a.Grant, &a.Owner); err != nil {
+		if err = rows.Scan(&a.ID, &a.Provider, &a.Label, &a.Identity, &a.Cursor, &a.Error, &a.Grant, &a.Owner, &a.Policy); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

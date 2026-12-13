@@ -84,7 +84,7 @@ func commandPhase(args []string) string {
 		switch args[0] {
 		case "lsjson", "cat":
 			return "scanning"
-		case "check":
+		case "check", "hashsum":
 			return "checking"
 		case "copy", "copyto", "sync":
 			return "transferring"
