@@ -19,8 +19,8 @@ export function progressView(p: SyncProgress, disconnected: boolean, now: number
   return { stale };
 }
 
-export function formatBytes(bytes: number) {
+export function formatBytes(bytes: number, locale: string) {
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   const unit = Math.min(units.length - 1, Math.floor(Math.log(Math.max(1, bytes)) / Math.log(1024)));
-  return `${(bytes / 1024 ** unit).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${units[unit]}`;
+  return `${(bytes / 1024 ** unit).toLocaleString(locale, { maximumFractionDigits: 1 })} ${units[unit]}`;
 }

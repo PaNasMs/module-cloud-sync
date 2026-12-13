@@ -9,10 +9,11 @@ type ProgressTask = {
   progress?: SyncProgress;
 };
 
-export function TaskProgress({ task, disconnected, fetchedAt, translate: tr }: {
+export function TaskProgress({ task, disconnected, fetchedAt, locale, translate: tr }: {
   task: ProgressTask;
   disconnected: boolean;
   fetchedAt: number;
+  locale: string;
   translate: (key: string) => string;
 }) {
   const p = task.progress;
@@ -34,14 +35,14 @@ export function TaskProgress({ task, disconnected, fetchedAt, translate: tr }: {
     </div>
     {showCounters && <dl className="cloud-review">
       {(transferring || checking) && <>
-        <dt>{tr(checking ? "progressCheckedBytes" : "progressBytes")}</dt><dd>{formatBytes(p.bytes)}</dd>
-        {transferring && <><dt>{tr("progressFiles")}</dt><dd>{p.transfers.toLocaleString()}</dd></>}
-        {!task.paused && !stale && <><dt>{tr("progressSpeed")}</dt><dd>{formatBytes(p.speed)}{tr("perSecond")}</dd></>}
+        <dt>{tr(checking ? "progressCheckedBytes" : "progressBytes")}</dt><dd>{formatBytes(p.bytes, locale)}</dd>
+        {transferring && <><dt>{tr("progressFiles")}</dt><dd>{p.transfers.toLocaleString(locale)}</dd></>}
+        {!task.paused && !stale && <><dt>{tr("progressSpeed")}</dt><dd>{formatBytes(p.speed, locale)}{tr("perSecond")}</dd></>}
       </>}
-      <dt>{tr("progressChecks")}</dt><dd>{p.checks.toLocaleString()}</dd>
+      <dt>{tr("progressChecks")}</dt><dd>{p.checks.toLocaleString(locale)}</dd>
     </dl>}
     {stale
-      ? <p className="muted">{tr("progressStale")}{p && <> · {new Date(p.observedAt * 1000).toLocaleTimeString()}</>}</p>
+      ? <p className="muted">{tr("progressStale")}{p && <> · {new Date(p.observedAt * 1000).toLocaleTimeString(locale)}</>}</p>
       : <p className="muted">{tr(showCounters ? "progressStageHelp" : "progressPhaseHelp")}</p>}
   </div>;
 }
