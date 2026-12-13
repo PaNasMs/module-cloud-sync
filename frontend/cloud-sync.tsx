@@ -1,3 +1,4 @@
+import type { UseQueryResult } from "@tanstack/react-query";
 import { ModuleFolderPicker, DialogContent, WaitingSurface } from "@panasms/ui";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -45,6 +46,20 @@ import type { SyncProgress } from "./progress";
 registerTranslations("cloud-sync", { en, ru, uk });
 registerServerMessages("cloud-sync", messages);
 const tr = translator("cloud-sync");
+
+function ReadStatus({ query }: { query: UseQueryResult }) {
+  if (query.isPending) return <Notice>{tr("readLoading")}</Notice>;
+  if (!query.error) return null;
+  return (
+    <Notice error>
+      {tr(query.isRefetchError ? "readStale" : "readFailed")} {query.error.message}{" "}
+      <Button type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
+        {tr("retry")}
+      </Button>
+    </Notice>
+  );
+}
+
 type Account = {
   conflictPolicy?: string;
   id: string;
@@ -324,7 +339,7 @@ export function CloudSyncPage() {
   });
   const linkedConnections =
     connectionsQuery.data?.filter((c) => c.provider === (provider === "drive" ? "google" : provider)) ?? [];
-  const selectedConnectionId = connectionId || linkedConnections[0]?.id || "";
+  const selectedConnectionId = connectionId ? linkedConnections.find(c => c.id === connectionId)?.id : linkedConnections[0]?.id;
   async function perform(body: Record<string, unknown>) {
     setBusy(true);
     setError("");
@@ -495,7 +510,7 @@ export function CloudSyncPage() {
     setDialog("task");
   }
   return (
-    <WaitingSurface busy={query.isPending || (busy && !dialog && !confirm)}>
+    <WaitingSurface busy={busy && !dialog && !confirm}>
       <div className="page-heading">
         <div>
           <h1>{tr("title")}</h1>
@@ -503,15 +518,15 @@ export function CloudSyncPage() {
         </div>
         <Button
           title={tr("addTask")}
+          disabled={!query.isSuccess}
           aria-label={tr("addTask")}
           onClick={() => openAccount(null)}
         >
           <Icon path={mdiPlus} />
         </Button>
       </div>
-      {((error && !dialog && !confirm) || query.error) && (
-        <Notice error>{error || query.error?.message}</Notice>
-      )}
+      {error && !dialog && !confirm && <Notice error>{error}</Notice>}
+      <ReadStatus query={query} />
       <div className="section-layout settings-page cloud-sync-settings">
         <SectionNav
           label={tr("title")}
@@ -554,7 +569,7 @@ export function CloudSyncPage() {
             })),
           ]}
           footer={
-            <Button onClick={() => openAccount(null)}>
+            <Button disabled={!query.isSuccess} onClick={() => openAccount(null)}>
               <Icon path={mdiPlus} />
               {tr("addTask")}
             </Button>
@@ -574,7 +589,7 @@ export function CloudSyncPage() {
                       {selectedTask && (
                         <>
                           <Button
-                            disabled={busy}
+                            disabled={!query.isSuccess || busy}
                             title={tr(
                               selectedTask.paused && !selectedTask.recovery
                                 ? "resume"
@@ -604,7 +619,7 @@ export function CloudSyncPage() {
                             />
                           </Button>
                           <Button
-                            disabled={busy || selectedTask.status === "running"}
+                            disabled={!query.isSuccess || busy || selectedTask.status === "running"}
                             title={tr("run")}
                             aria-label={tr("run")}
                             onClick={() =>
@@ -617,7 +632,7 @@ export function CloudSyncPage() {
                             <Icon path={mdiSync} />
                           </Button>
                           <Button
-                            disabled={busy || selectedTask.status === "running"}
+                            disabled={!query.isSuccess || busy || selectedTask.status === "running"}
                             title={tr("removeTask")}
                             aria-label={tr("removeTask")}
                             onClick={() =>
@@ -635,7 +650,7 @@ export function CloudSyncPage() {
                       <Button
                         title={tr("addTask")}
                         aria-label={tr("addTask")}
-                        onClick={addTask}
+                        disabled={!query.isSuccess} onClick={addTask}
                       >
                         <Icon path={mdiPlus} />
                       </Button>
@@ -720,12 +735,12 @@ export function CloudSyncPage() {
                       <Button
                         title={tr("reconnect")}
                         aria-label={tr("reconnect")}
-                        onClick={() => openAccount(account)}
+                        disabled={!query.isSuccess} onClick={() => openAccount(account)}
                       >
                         <Icon path={mdiLinkVariant} />
                       </Button>
                       <Button
-                        disabled={busy || tasks.length > 0}
+                        disabled={!query.isSuccess || busy || tasks.length > 0}
                         title={tr("disconnect")}
                         aria-label={tr("disconnect")}
                         onClick={() =>
@@ -748,12 +763,12 @@ export function CloudSyncPage() {
                   {(account.provider === "drive" || account.provider === "dropbox") && (
                     <form className="cloud-policy" onSubmit={event => {
                       event.preventDefault();
-                      if (!busy && preference !== currentPolicy)
+                      if (query.isSuccess && !busy && preference !== currentPolicy)
                         void perform({action: "account.conflicts", id: account.id, policy: preference});
                     }}>
                       <label>
                         <span className="field-label">{tr("conflictPolicy")}</span>
-                        <select disabled={busy} value={preference} aria-describedby="cloud-policy-help"
+                        <select disabled={!query.isSuccess || busy} value={preference} aria-describedby="cloud-policy-help"
                           onChange={event => setPreferences({...preferences, [account.id]: event.target.value})}>
                           <option value="both">{tr("keepBoth")}</option>
                           <option value="cloud">{tr("preferCloud")}</option>
@@ -761,7 +776,7 @@ export function CloudSyncPage() {
                         </select>
                       </label>
                       <p className="muted" id="cloud-policy-help">{tr("policyHelp")}</p>
-                      <Button type="submit" className="primary" disabled={busy || currentPolicy === preference}>
+                      <Button type="submit" className="primary" disabled={!query.isSuccess || busy || currentPolicy === preference}>
                         {tr("savePolicy")}
                       </Button>
                     </form>
@@ -786,7 +801,7 @@ export function CloudSyncPage() {
                   </section>
                 )}
               </>
-            ) : (
+            ) : query.isSuccess && (
               <section className="surface">
                 <h2>{tr(state.accounts.length ? "selectionUnavailable" : "noAccounts")}</h2>
                 <p>{tr(state.accounts.length ? "chooseSelection" : "welcomeBody")}</p>
@@ -890,7 +905,7 @@ export function CloudSyncPage() {
                         form="cloud-sync-wizard"
                         disabled={
                           busy ||
-                          (step === 1 && !taskAccount) ||
+                          !query.isSuccess || (step === 1 && !taskAccount) ||
                           (step === 2 && (!local || !remoteChosen))
                         }
                       >
@@ -917,6 +932,7 @@ export function CloudSyncPage() {
                 ))}
               </ol>
             )}
+            <ReadStatus query={query} />
             {error && <Notice error>{error}</Notice>}
             {picker === "local" ? (
               ModuleFolderPicker ? (
@@ -944,7 +960,7 @@ export function CloudSyncPage() {
                       aria-label={tr("newFolder")}
                       disabled={
                         busy ||
-                        !folderName.trim() ||
+                        !query.isSuccess || !folderName.trim() ||
                         /[\/\\]/.test(folderName) ||
                         [".", ".."].includes(folderName)
                       }
@@ -994,6 +1010,7 @@ export function CloudSyncPage() {
                 id="cloud-sync-wizard"
                 onSubmit={(e) => {
                   e.preventDefault();
+                  if (!query.isSuccess) return;
                   if (step === 2) setStep(3);
                   else if (step === 3)
                     void perform({
@@ -1057,13 +1074,16 @@ export function CloudSyncPage() {
                             maxLength={100}
                           />
                         </label>
+                        <ReadStatus query={connectionsQuery} />
                         {linkedConnections.length ? (
                           <label>
                             {tr("linkedAccount")}
                             <select
-                              value={selectedConnectionId}
+                              disabled={!connectionsQuery.isSuccess}
+                              value={selectedConnectionId ?? ""}
                               onChange={(e) => setConnectionId(e.target.value)}
                             >
+                              {!selectedConnectionId && <option value="">{tr("linkedAccount")}</option>}
                               {linkedConnections.map((c) => (
                                 <option key={c.id} value={c.id}>
                                   {c.email || c.name}
@@ -1071,7 +1091,7 @@ export function CloudSyncPage() {
                               ))}
                             </select>
                           </label>
-                        ) : (
+                        ) : connectionsQuery.isSuccess && (
                           <p>
                             {tr("noLinkedAccounts")}{" "}
                             <a href="/profile/connections">
@@ -1080,7 +1100,7 @@ export function CloudSyncPage() {
                           </p>
                         )}
                         <p className="muted">{tr("connectionOnly")}</p>
-                        {selectedConnectionId && (
+                        {query.isSuccess && connectionsQuery.isSuccess && selectedConnectionId && (
                           <ProviderConnect
                             key={provider + selectedConnectionId}
                             providerId={provider === "drive" ? "google" : provider}
