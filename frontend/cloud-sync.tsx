@@ -46,6 +46,7 @@ registerTranslations("cloud-sync", { en, ru, uk });
 registerServerMessages("cloud-sync", messages);
 const tr = translator("cloud-sync");
 type Account = {
+  conflictPolicy?: string;
   id: string;
   provider: string;
   label: string;
@@ -280,6 +281,9 @@ export function CloudSyncPage() {
       select("", "", true);
     }
   }, [query.isSuccess, query.isFetchedAfterMount, account?.id, selectedTask?.id, accountID, selectedID, state.accounts.length, select]);
+  const [preferences, setPreferences] = useState<Record<string, string>>({});
+  const currentPolicy = account?.conflictPolicy ?? "both";
+  const preference = account ? preferences[account.id] ?? currentPolicy : currentPolicy;
   const [dialog, setDialog] = useState<"account" | "task" | null>(null);
   const [reconnect, setReconnect] = useState<Account | null>(null);
   const [provider, setProvider] = useState<"drive" | "dropbox" | "github">("drive");
@@ -328,6 +332,15 @@ export function CloudSyncPage() {
       const result = await api<{ id?: string }>(body);
       const refreshed = await query.refetch();
       if (!mounted.current) return;
+      if (body.action === "account.conflicts") {
+        const updated = refreshed.data?.accounts.find(item => item.id === body.id);
+        if (refreshed.isError || updated?.conflictPolicy !== body.policy) throw Error(tr("policyUnconfirmed"));
+        setPreferences(previous => {
+          const next = {...previous};
+          delete next[String(body.id)];
+          return next;
+        });
+      }
       setDialog(null);
       setConfirm(null);
       setConnectionId("");
@@ -732,6 +745,27 @@ export function CloudSyncPage() {
                     {account.label}
                   </p>
                   {account.error && <Notice error>{account.error}</Notice>}
+                  {(account.provider === "drive" || account.provider === "dropbox") && (
+                    <form className="cloud-policy" onSubmit={event => {
+                      event.preventDefault();
+                      if (!busy && preference !== currentPolicy)
+                        void perform({action: "account.conflicts", id: account.id, policy: preference});
+                    }}>
+                      <label>
+                        <span className="field-label">{tr("conflictPolicy")}</span>
+                        <select disabled={busy} value={preference} aria-describedby="cloud-policy-help"
+                          onChange={event => setPreferences({...preferences, [account.id]: event.target.value})}>
+                          <option value="both">{tr("keepBoth")}</option>
+                          <option value="cloud">{tr("preferCloud")}</option>
+                          <option value="local">{tr("preferLocal")}</option>
+                        </select>
+                      </label>
+                      <p className="muted" id="cloud-policy-help">{tr("policyHelp")}</p>
+                      <Button type="submit" className="primary" disabled={busy || currentPolicy === preference}>
+                        {tr("savePolicy")}
+                      </Button>
+                    </form>
+                  )}
                 </section>
                 {selectedTask && (
                   <section className="surface cloud-history">

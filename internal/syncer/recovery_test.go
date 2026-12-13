@@ -2,7 +2,9 @@ package syncer
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -414,5 +416,201 @@ func TestDuplicateSnapshotOrderAndResolution(t *testing.T) {
 	}
 	if snapshot(a, b) != snapshot(b, a) || snapshot(a, b) == snapshot(a) {
 		t.Fatal("duplicate snapshot depends on order or misses resolution")
+	}
+}
+
+func TestRealRcloneAccountConflictPreference(t *testing.T) {
+	if _, err := exec.LookPath("rclone"); err != nil {
+		t.Skip("rclone unavailable")
+	}
+	for _, policy := range []string{"local", "cloud", "both"} {
+		t.Run(policy, func(t *testing.T) {
+			e := fixture(t)
+			task := addTask(t, e, "both")
+			if _, err := e.DB.Exec("INSERT INTO conflict_policies(account,policy) VALUES(?,?)", accountID, policy); err != nil {
+				t.Fatal(err)
+			}
+			write := func(dir, value string, seconds int) {
+				t.Helper()
+				p := filepath.Join(dir, "note.txt")
+				if err := os.WriteFile(p, []byte(value), 0600); err != nil {
+					t.Fatal(err)
+				}
+				stamp := time.Unix(1700000000+int64(seconds), 0)
+				if err := os.Chtimes(p, stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := func() {
+				t.Helper()
+				tasks, err := e.tasks()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = e.runTask(context.Background(), tasks[0]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(task.Remote, "original", 0)
+			run()
+			write(task.Local, "local", 10)
+			write(task.Remote, "cloud", 20)
+			run()
+			read := func(p, want string) {
+				t.Helper()
+				data, err := os.ReadFile(p)
+				if err != nil || string(data) != want {
+					t.Fatal(p, string(data), err)
+				}
+			}
+			for _, dir := range []string{task.Local, task.Remote} {
+				if policy == "both" {
+					read(filepath.Join(dir, "note.txt..path1"), "local")
+					read(filepath.Join(dir, "note.txt..path2"), "cloud")
+					continue
+				}
+				read(filepath.Join(dir, "note.txt"), policy)
+			}
+			if policy != "both" {
+				archives, err := filepath.Glob(filepath.Join(task.Local, ".panasms-cloud-conflicts", "*", "note.txt..path*"))
+				if err != nil || len(archives) != 1 {
+					t.Fatal(archives, err)
+				}
+				read(archives[0], map[string]string{"cloud": "local", "local": "cloud"}[policy])
+			}
+		})
+	}
+}
+
+func TestConflictPreferenceOnlyForFileAccounts(t *testing.T) {
+	e := fixture(t)
+	change := func(policy string) error {
+		_, err := e.Action(context.Background(), map[string]any{"action": "account.conflicts", "id": accountID, "policy": policy})
+		return err
+	}
+	if err := change("cloud"); err == nil {
+		t.Fatal("accepted unsupported provider")
+	}
+	if _, err := e.DB.Exec("UPDATE accounts SET provider='drive'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := change("invalid"); err == nil {
+		t.Fatal("accepted invalid preference")
+	}
+	for _, policy := range []string{"cloud", "local", "both"} {
+		if err := change(policy); err != nil {
+			t.Fatal(err)
+		}
+		a, err := e.account(accountID)
+		if err != nil || a.Policy != policy {
+			t.Fatal(a.Policy, err)
+		}
+	}
+}
+
+func TestConflictDoesNotOverwriteNewFilesOrFollowLinks(t *testing.T) {
+	for _, name := range []string{"new file", "linked archive", "linked parent", "linked copy"} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := func(name, target string) {
+				t.Helper()
+				if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := "note"
+			write("note..path1")
+			if name == "linked copy" {
+				link("note..path2", "note..path1")
+			} else {
+				write("note..path2")
+			}
+			switch name {
+			case "new file":
+				write("note")
+			case "linked archive":
+				link(".panasms-cloud-conflicts", t.TempDir())
+			case "linked parent":
+				link("parent", ".")
+				path = "parent/note"
+			}
+			if err := resolvePair(dir, path, "local", &conflictPair{local: [2]string{"note..path1", "note..path2"}, hashes: [2]string{fmt.Sprintf("%x", sha256.Sum256([]byte("note..path1"))), fmt.Sprintf("%x", sha256.Sum256([]byte("note..path2")))}}); err == nil {
+				t.Fatal("unsafe resolution")
+			}
+			if data, err := os.ReadFile(filepath.Join(dir, "note..path1")); err != nil || string(data) != "note..path1" {
+				t.Fatal(string(data), err)
+			}
+			if name == "new file" {
+				if data, err := os.ReadFile(filepath.Join(dir, "note")); err != nil || string(data) != "note" {
+					t.Fatal(string(data), err)
+				}
+			}
+		})
+	}
+}
+
+func TestRealRcloneChangedConflictCopiesStopBeforePropagation(t *testing.T) {
+	if _, err := exec.LookPath("rclone"); err != nil {
+		t.Skip("rclone unavailable")
+	}
+	for _, phase := range []string{"before", "after"} {
+		t.Run(phase, func(t *testing.T) {
+			e := fixture(t)
+			task := addTask(t, e, "both")
+			if _, err := e.DB.Exec("INSERT INTO conflict_policies(account,policy) VALUES(?,'cloud')", accountID); err != nil {
+				t.Fatal(err)
+			}
+			write := func(dir, name, value string, seconds int) {
+				t.Helper()
+				p := filepath.Join(dir, name)
+				if err := os.WriteFile(p, []byte(value), 0600); err != nil {
+					t.Fatal(err)
+				}
+				stamp := time.Unix(1700000000+int64(seconds), 0)
+				if err := os.Chtimes(p, stamp, stamp); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(task.Remote, "note", "old", 0)
+			if err := e.runTask(context.Background(), task); err != nil {
+				t.Fatal(err)
+			}
+			write(task.Remote, "note", "B", 20)
+			write(task.Local, "note", "A", 10)
+			calls, hashes := 0, 0
+			e.Runner = func(ctx context.Context, a Account, args []string, check func() error) ([]byte, error) {
+				if args[0] == "bisync" {
+					calls++
+				}
+				if args[0] == "hashsum" {
+					hashes++
+					if phase == "before" && hashes == 1 {
+						write(task.Local, "note..path2", "C", 20)
+					}
+					if phase == "after" && hashes == 3 {
+						write(task.Local, "note", "C", 20)
+					}
+				}
+				return e.runProcess(ctx, a, args, check)
+			}
+			tasks, err := e.tasks()
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = e.runTask(context.Background(), tasks[0])
+			if safeError(err) != conflictStopped || calls != 1 {
+				t.Fatal(err, calls, hashes)
+			}
+			data, err := os.ReadFile(filepath.Join(task.Remote, "note..path2"))
+			if err != nil || string(data) != "B" {
+				t.Fatal(string(data), err)
+			}
+		})
 	}
 }

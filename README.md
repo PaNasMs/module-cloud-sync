@@ -189,6 +189,19 @@ Cloud Sync retries interrupted transfers and checks folders again when a cloud
 change cursor expires. Unclassified failures get up to three automatic retries.
 A manual pause cancels pending retries, including across upgrades.
 
+### Changes to the same file
+
+Choose **When both copies change** in the account section and save the setting.
+The choice applies to future two-way tasks and runs for that account. The default
+keeps both versions. If you prefer the NAS or cloud version, Cloud Sync restores
+that version under the original name and archives the other copy under
+`.panasms-cloud-conflicts` in the local sync folder.
+
+Cloud Sync acts only on a simultaneous edit reported by rclone with a matching
+pair of files. If the installed rclone uses an unrecognized conflict format, both
+copies remain. The preference does not apply to one-way transfers, deletions,
+duplicate cloud names or history recovery.
+
 ### Duplicate cloud paths
 
 When several cloud items share a path, Cloud Sync skips that path and its
