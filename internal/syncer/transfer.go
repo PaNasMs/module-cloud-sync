@@ -199,8 +199,20 @@ func redactTransferLog(text string) string {
 
 const genericTransferError = "Cloud operation failed. Check account access, folder availability and quota; reconnect if necessary."
 
+var retryStatus = regexp.MustCompile(`(?m)(?:^\s*|\b(?:http(?:/[0-9.]+)?(?: error| status)?|status(?: code)?|error|code)[:= ]+)(?:429|502|503)\b|\b(?:429 too many requests|502 bad gateway|503 service unavailable)\b`)
+
 func transferFailure(log string) error {
-	text := strings.ToLower(log)
+	lines := strings.Split(log, "\n")
+	for i, line := range lines {
+		var entry struct {
+			Msg   string
+			Error string
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "{") && json.Unmarshal([]byte(line), &entry) == nil {
+			lines[i] = entry.Msg + "\n" + entry.Error
+		}
+	}
+	text := strings.ToLower(strings.Join(lines, "\n"))
 	switch {
 	case strings.Contains(text, "prior lock file found"):
 		return problem(activeLockMessage)
@@ -212,7 +224,7 @@ func transferFailure(log string) error {
 		return problem(transferSizeMessage)
 	case strings.Contains(text, "invalid_grant"), strings.Contains(text, "unauthorized"), strings.Contains(text, "invalid_access_token"):
 		return problem("Account authorization expired or access was denied. Reconnect the account.")
-	case strings.Contains(text, "ratelimitexceeded"), strings.Contains(text, "connection reset"), strings.Contains(text, "temporary failure"), strings.Contains(text, "unexpected eof"), strings.Contains(text, "429"), strings.Contains(text, "503"), strings.Contains(text, "502"), strings.Contains(text, "timeout"), strings.Contains(text, "connection refused"), strings.Contains(text, "no such host"):
+	case strings.Contains(text, "ratelimitexceeded"), strings.Contains(text, "connection reset"), strings.Contains(text, "temporary failure"), strings.Contains(text, "unexpected eof"), retryStatus.MatchString(text), strings.Contains(text, "timeout"), strings.Contains(text, "connection refused"), strings.Contains(text, "no such host"):
 		return problem("Cloud is unreachable; retry later.")
 	default:
 		return problem(genericTransferError)
