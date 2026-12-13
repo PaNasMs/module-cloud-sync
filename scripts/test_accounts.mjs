@@ -426,7 +426,18 @@ try {
       await expect(page.getByText("photos/duplicate.jpg")).toBeVisible();
       await update({excluded: []});
       await expect(page.locator(".cloud-exclusions")).toHaveCount(0);
-      await assertClean(test);
+      const policy = page.getByLabel(text.conflictPolicy);
+      const save = page.getByRole("button", {name: text.savePolicy, exact: true});
+      await expect(policy).toHaveValue("both");
+      await policy.selectOption("cloud");
+      await test.refresh();
+      await expect(policy).toHaveValue("cloud");
+      await save.press("Enter");
+      await expect.poll(async () => (await test.fixtureState()).accounts[0].conflictPolicy).toBe("cloud");
+      await expect(save).toBeDisabled();
+      await expect(policy).toHaveValue("cloud");
+      assert.deepEqual((await test.fixtureState()).writes[0].body, {action: "account.conflicts", id: accountOne, policy: "cloud"});
+      await assertClean(test, 1);
       await page.close();
     }
   }

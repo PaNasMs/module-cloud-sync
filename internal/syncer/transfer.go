@@ -123,6 +123,9 @@ func (e *Engine) runProcess(ctx context.Context, a Account, args []string, check
 				_ = atomicFile(filepath.Join(e.Root, a.ID+".last-error.log"), []byte(diagnostic))
 				return nil, transferFailure(logs.b.String())
 			}
+			if args[0] == "bisync" && progress != nil && (a.Policy == "cloud" || a.Policy == "local") {
+				return logs.b.Bytes(), nil
+			}
 			return out.b.Bytes(), nil
 		case <-ctx.Done():
 			stop()
@@ -388,6 +391,7 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 
 	ctx, cancel = context.WithTimeout(ctx, 24*time.Hour)
 	defer cancel()
+	var report []byte
 	for {
 		if err = check(); err != nil {
 			return err
@@ -397,7 +401,7 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 				return err
 			}
 		}
-		_, err = e.run(ctx, a, args, check)
+		report, err = e.run(ctx, a, args, check)
 		if !errors.Is(err, errRotated) {
 			break
 		}
@@ -410,6 +414,22 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 	}
 	if err != nil {
 		return err
+	}
+	if t.Direction == "both" && t.Initialized == 1 && (a.Policy == "local" || a.Policy == "cloud") {
+		if paths := confirmedConflicts(report, entries); len(paths) > 0 {
+			if err = e.applyPreference(ctx, a, t, paths, check); err != nil {
+				return err
+			}
+			if err = check(); err != nil {
+				return err
+			}
+			if _, err = e.run(ctx, a, args, check); err != nil {
+				return err
+			}
+			if err = e.event(t.ID, "success", conflictArchived); err != nil {
+				return err
+			}
+		}
 	}
 	setProgressPhase(ctx, "finishing")
 	return e.finishSync(t, snapshot, "Synchronization completed")

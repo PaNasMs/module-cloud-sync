@@ -14,6 +14,7 @@ import "@fixture/design";
 import "@fixture/home";
 
 type Account = {
+  conflictPolicy?: string;
   id: string;
   provider: string;
   label: string;
@@ -289,6 +290,12 @@ window.fetch = async (input, init) => {
     ) {
       fixture.rejectRemoval = false;
       return Response.json({ error: "Fixture access denied" }, { status: 409 });
+    }
+    if (body.action === "account.conflicts") {
+      const account = fixture.accounts.find(item => item.id === body.id);
+      if (!account) return Response.json({error: "Account not found"}, {status: 404});
+      account.conflictPolicy = String(body.policy);
+      return Response.json({});
     }
     if (body.action === "task.remove") {
       if (nextActionGate) {

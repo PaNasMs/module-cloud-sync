@@ -21,6 +21,20 @@ func (e *Engine) Action(ctx context.Context, p map[string]any) (any, error) {
 	}
 	e.actionMu.Lock()
 	defer e.actionMu.Unlock()
+	if kind == "account.conflicts" {
+		id, policy := str(p, "id"), str(p, "policy")
+		if policy != "both" && policy != "local" && policy != "cloud" {
+			return nil, problem("Invalid conflict preference.")
+		}
+		result, err := e.DB.Exec("INSERT OR REPLACE INTO conflict_policies(account,policy) SELECT id,? FROM accounts WHERE id=? AND provider IN ('drive','dropbox')", policy, id)
+		if err != nil {
+			return nil, err
+		}
+		if n, err := result.RowsAffected(); err != nil || n != 1 {
+			return nil, problem("Account not found")
+		}
+		return map[string]any{}, nil
+	}
 	// Replacing or removing credentials must not race the worker using them.
 	if kind == "account.remove" || kind == "account.save" && str(p, "id") != "" {
 		id := str(p, "id")
