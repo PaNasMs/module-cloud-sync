@@ -20,7 +20,7 @@ const locales = Object.fromEntries(['en','ru','uk'].map(lang => [lang, JSON.pars
 const now = 1700000000000;
 const p = { phase: 'transferring', observedAt: now/1000, measured: true, ageSeconds:0, bytes: 40, totalBytes: 100, checks: 4, totalChecks: 10, transfers: 1, totalTransfers: 3, speed: 10, eta: 6 };
 function render(progress = p, {status='running',paused=0,disconnected=false,language='en',missing=false}={}) {
-  return renderToStaticMarkup(createElement(TaskProgress, {task:{name:'Cloud task',status,paused,progress:missing?undefined:progress},disconnected,fetchedAt:Date.now(),translate:key=>locales[language][key] ?? key}));
+  return renderToStaticMarkup(createElement(TaskProgress, {task:{name:'Cloud task',status,paused,progress:missing?undefined:progress},disconnected,fetchedAt:Date.now(),locale:language,translate:key=>locales[language][key] ?? key}));
 }
 
 test('growing rclone totals never become a final denominator or 99 percent', () => {
@@ -31,7 +31,7 @@ test('growing rclone totals never become a final denominator or 99 percent', () 
       assert.doesNotMatch(html,/<progress[^>]*\bvalue=|aria-valuenow|%|\s\/\s/);
       assert.doesNotMatch(html,/Estimated time/);
       assert.match(html,/Counters show work completed in this stage/);
-      assert.ok(html.includes(count.toLocaleString()));
+      assert.ok(html.includes(count.toLocaleString('en')));
     }
   }
 });
@@ -77,5 +77,14 @@ test('server clock skew does not affect freshness; elapsed server and client age
     assert.equal(progressView({...p,observedAt:p.observedAt+skew},false,now,now).stale,false);
     assert.equal(progressView({...p,observedAt:p.observedAt+skew,ageSeconds:11},false,now,now).stale,true);
     assert.equal(progressView({...p,observedAt:p.observedAt+skew,ageSeconds:5},false,now+6000,now).stale,true);
+  }
+});
+
+test('progress uses the interface locale for counters, bytes and last update', () => {
+  for (const language of ['en', 'ru', 'uk']) {
+    const html = render({...p, bytes: 1536, checks: 12345}, { language, disconnected: true });
+    assert.ok(html.includes((12345).toLocaleString(language)));
+    assert.ok(html.includes((1.5).toLocaleString(language) + ' KiB'));
+    assert.ok(html.includes(new Date(p.observedAt * 1000).toLocaleTimeString(language)));
   }
 });

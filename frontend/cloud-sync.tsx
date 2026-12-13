@@ -29,6 +29,7 @@ import { registerModule } from "@panasms/runtime";
 import { request } from "@panasms/client";
 import { useSearchParams } from "react-router-dom";
 import {
+  locale,
   registerTranslations,
   registerServerMessages,
   translator,
@@ -664,7 +665,7 @@ export function CloudSyncPage() {
                             <dd>
                               {new Date(
                                 selectedTask.retry_at * 1000,
-                              ).toLocaleString()}
+                              ).toLocaleString(locale())}
                             </dd>
                           </>
                         )}
@@ -673,11 +674,11 @@ export function CloudSyncPage() {
                           {selectedTask.last_sync
                             ? new Date(
                                 selectedTask.last_sync * 1000,
-                              ).toLocaleString()
+                              ).toLocaleString(locale())
                             : tr("notYet")}
                         </dd>
                       </dl>
-                      <TaskProgress translate={tr} task={selectedTask} disconnected={query.isError} fetchedAt={query.dataUpdatedAt} />
+                      <TaskProgress locale={locale()} translate={tr} task={selectedTask} disconnected={query.isError} fetchedAt={query.dataUpdatedAt} />
                       {selectedTask.error && (
                         <Notice error>{selectedTask.error}</Notice>
                       )}
@@ -729,7 +730,7 @@ export function CloudSyncPage() {
                       {history.map((h) => (
                         <li key={h.id}>
                           <time dateTime={new Date(h.at * 1000).toISOString()}>
-                            {new Date(h.at * 1000).toLocaleString()}
+                            {new Date(h.at * 1000).toLocaleString(locale())}
                           </time>
                           <span>{h.message}</span>
                         </li>
