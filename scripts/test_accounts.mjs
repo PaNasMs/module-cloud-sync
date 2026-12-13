@@ -406,6 +406,30 @@ async function accountButton(test, label) {
 }
 
 try {
+  for (const lang of languages) {
+    for (const theme of ["light", "dark"]) {
+      const test = await setup({lang, theme, width: theme === "light" ? 320 : 1440, sync: taskOne, account: accountOne});
+      const {page, text} = test;
+      const update = async (state) => {
+        await page.evaluate(([id, fields]) => {
+          Object.assign(window.cloudAccountFixture.tasks.find(task => task.id === id), fields);
+        }, [taskOne, state]);
+        await test.refresh();
+      };
+      await update({status: "error", paused: 1, retry_count: 1, retry_at: 1893456000, recovery: "retry"});
+      await expect(page.getByText(text.waitingRetry, {exact: true})).toBeVisible();
+      await update({retry_at: 0, recovery: ""});
+      await expect(page.getByText(text.error, {exact: true})).toBeVisible();
+      await update({status: "idle", paused: 0, retry_count: 0, excluded: ["photos/duplicate.jpg"]});
+      await expect(page.getByText(text.partialSync, {exact: true})).toBeVisible();
+      await page.locator(".cloud-exclusions summary").press("Enter");
+      await expect(page.getByText("photos/duplicate.jpg")).toBeVisible();
+      await update({excluded: []});
+      await expect(page.locator(".cloud-exclusions")).toHaveCount(0);
+      await assertClean(test);
+      await page.close();
+    }
+  }
   for (const lang of languages)
     for (const { theme, surface } of themes) {
       const test = await setup({

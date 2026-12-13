@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -267,5 +268,151 @@ func TestRealRcloneLegacyRecoveryAndPause(t *testing.T) {
 	tasks, _ := e.tasks()
 	if tasks[0].Paused != 1 || tasks[0].Recovery != "" {
 		t.Fatal(tasks)
+	}
+}
+
+func TestRecoveryOnRestartAndUnknownFailureLimit(t *testing.T) {
+	e := fixture(t)
+	task := addTask(t, e, "both")
+	get := func() Task {
+		t.Helper()
+		tasks, err := e.tasks()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tasks[0]
+	}
+	if _, err := e.DB.Exec("UPDATE tasks SET status='error',paused=1,error=?,retry_count=1", unknownFailure); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.RetryAt != 1 || got.Recovery != "retry" {
+		t.Fatal(got)
+	}
+	for i := 1; i <= 3; i++ {
+		e.pauseError(task.ID, transferFailure("unclassified"))
+		if got := get(); (got.RetryAt == 0) != (i == 3) {
+			t.Fatal(i, got)
+		}
+	}
+	if err := e.initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.RetryAt != 0 || got.Error != diagnosticStop {
+		t.Fatal(got)
+	}
+	if _, err := e.taskAction("task.resume", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.pauseError(task.ID, context.Canceled)
+	if got := get(); got.RetryAt == 0 || got.Error != interrupted {
+		t.Fatal(got)
+	}
+	if _, err := e.taskAction("task.pause", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec("UPDATE tasks SET error=?", unknownFailure); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.initialize(); err != nil {
+		t.Fatal(err)
+	}
+	if got := get(); got.RetryAt != 0 || got.Paused != 1 {
+		t.Fatal(got)
+	}
+}
+
+func TestRealRcloneDuplicateIsolation(t *testing.T) {
+	if _, err := exec.LookPath("rclone"); err != nil {
+		t.Skip("rclone unavailable")
+	}
+	for _, history := range []bool{false, true} {
+		e := fixture(t)
+		task := addTask(t, e, "both")
+		const name = "file[1]*?.txt"
+		write := func(dir, path, value string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(dir, path), []byte(value), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run := func() {
+			t.Helper()
+			tasks, err := e.tasks()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = e.runTask(context.Background(), tasks[0]); err != nil {
+				t.Fatal(history, err)
+			}
+		}
+		write(task.Remote, name, "original")
+		write(task.Remote, "stable", "unchanged")
+		run()
+		write(task.Local, name, "unsent")
+		write(task.Remote, name, "remote")
+		write(task.Remote, "file1xy.txt", "other")
+		if history {
+			if _, err := e.DB.Exec("UPDATE tasks SET initialized=-1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		e.Runner = func(ctx context.Context, a Account, args []string, check func() error) ([]byte, error) {
+			data, err := e.runProcess(ctx, a, args, check)
+			if args[0] == "lsjson" && err == nil {
+				var entries []Entry
+				if err := json.Unmarshal(data, &entries); err != nil {
+					t.Fatal(err)
+				}
+				entries = append(entries, Entry{Path: name, Size: 23})
+				return json.Marshal(entries)
+			}
+			return data, err
+		}
+		run()
+		tasks, err := e.tasks()
+		if err != nil || len(tasks[0].Excluded) != 1 || tasks[0].Excluded[0] != name || tasks[0].Status != "idle" {
+			t.Fatal(tasks, err)
+		}
+		for path, want := range map[string]string{filepath.Join(task.Local, name): "unsent", filepath.Join(task.Remote, name): "remote", filepath.Join(task.Local, "file1xy.txt"): "other"} {
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != want {
+				t.Fatal(history, path, string(data), err)
+			}
+		}
+		e.Runner = nil
+		run()
+		tasks, err = e.tasks()
+		if err != nil || len(tasks[0].Excluded) != 0 {
+			t.Fatal(tasks, err)
+		}
+	}
+}
+
+func TestUnsafeDuplicatePaths(t *testing.T) {
+	for _, path := range []string{"", "../unsafe", ".panasms-cloud-access-id", "name\n", "/", "."} {
+		if _, err := exclusionArgs([]string{path}); err == nil {
+			t.Fatal(path)
+		}
+	}
+}
+
+func TestDuplicateSnapshotOrderAndResolution(t *testing.T) {
+	e := fixture(t)
+	a := Entry{Path: "folder", IsDir: true}
+	b := Entry{Path: "folder", Size: 3}
+	snapshot := func(entries ...Entry) string {
+		t.Helper()
+		e.Runner = func(context.Context, Account, []string, func() error) ([]byte, error) { return json.Marshal(entries) }
+		hash, _, err := e.listing(context.Background(), Account{}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+	if snapshot(a, b) != snapshot(b, a) || snapshot(a, b) == snapshot(a) {
+		t.Fatal("duplicate snapshot depends on order or misses resolution")
 	}
 }

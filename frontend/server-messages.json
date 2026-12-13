@@ -270,5 +270,21 @@
   {
     "key": "transferSizeMismatch",
     "en": "A transferred file failed its size check. The task will retry automatically."
+  },
+  {
+    "key": "duplicateWarning",
+    "en": "Skipped duplicate cloud paths. Rename the duplicates in the cloud to include them in the next sync."
+  },
+  {
+    "key": "unsafeDuplicates",
+    "en": "Cloud paths cannot be isolated safely. Rename the duplicate items in the cloud and retry."
+  },
+  {
+    "key": "diagnosticRetry",
+    "en": "Cloud Sync could not identify the failure. It will check the folders and retry automatically."
+  },
+  {
+    "key": "diagnosticStop",
+    "en": "Cloud Sync could not recover after repeated checks. Check folder access and free space, then retry."
   }
 ]

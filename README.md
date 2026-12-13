@@ -185,6 +185,18 @@ Temporary connection failures retry with a persisted exponential backoff from 1
 to 30 minutes. Authorization retries never bypass a revoked permission; the owner
 has to grant access again.
 
+Cloud Sync retries interrupted transfers and checks folders again when a cloud
+change cursor expires. Unclassified failures get up to three automatic retries.
+A manual pause cancels pending retries, including across upgrades.
+
+### Duplicate cloud paths
+
+When several cloud items share a path, Cloud Sync skips that path and its
+children on both sides. Other files continue to sync. Expand the skipped paths
+in task details to see which items need distinct names. Rename the duplicates
+in the cloud. The next sync includes paths that are unique again. If a path
+cannot be isolated safely, the task stops for review.
+
 ### Access marker
 
 Two-way tasks create a small hidden `.panasms-cloud-access-<task-id>` file in both
@@ -195,9 +207,8 @@ task stops instead of recreating it or propagating deletions.
 
 ### Two-way history recovery
 
-An interrupted two-way run needs review; it is never reset silently to an initial
-synchronization. When a two-way task loses its history, the next scheduled
-recovery treats the cloud as the reference:
+When a two-way task loses its history, the next scheduled recovery uses the
+cloud as the reference and preserves local changes in a backup.
 
 1. The module verifies the cloud access marker and the original local mount.
    Older initialized tasks without a marker get one first. If a task that had a

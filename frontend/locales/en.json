@@ -196,5 +196,11 @@
   "taskCount": "Tasks: {{count}}",
   "selectionUnavailable": "Selected account or task is unavailable",
   "chooseSelection": "Choose an account or task from the navigation.",
-  "transferSizeMismatch": "A transferred file failed its size check. The task will retry automatically."
+  "transferSizeMismatch": "A transferred file failed its size check. The task will retry automatically.",
+  "partialSync": "Synced with exceptions",
+  "excludedPaths": "Skipped paths from the last sync",
+  "duplicateWarning": "Skipped duplicate cloud paths. Rename the duplicates in the cloud to include them in the next sync.",
+  "unsafeDuplicates": "Cloud paths cannot be isolated safely. Rename the duplicate items in the cloud and retry.",
+  "diagnosticRetry": "Cloud Sync could not identify the failure. It will check the folders and retry automatically.",
+  "diagnosticStop": "Cloud Sync could not recover after repeated checks. Check folder access and free space, then retry."
 }

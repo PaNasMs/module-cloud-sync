@@ -110,12 +110,15 @@ func (e *Engine) api(ctx context.Context, a Account, address string, body any) (
 		switch res.StatusCode {
 		case 401, 403:
 			body, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+			if bytes.Contains(body, []byte("rateLimitExceeded")) || bytes.Contains(body, []byte("userRateLimitExceeded")) {
+				return nil, problem("Cloud rate limit reached. Checks will resume with backoff.")
+			}
 			if a.Provider == "drive" && (bytes.Contains(body, []byte("accessNotConfigured")) || bytes.Contains(body, []byte("SERVICE_DISABLED"))) {
 				return nil, problem("Enable Google Drive API in the NAS Google Cloud project, then reconnect this account.")
 			}
 			return nil, problem("Account authorization expired or access was denied. Reconnect the account.")
 		case 409, 410:
-			return nil, problem("Cloud change cursor expired. Reconnect the account to rebuild it.")
+			return nil, errCursorExpired
 		case 429:
 			return nil, problem("Cloud rate limit reached. Checks will resume with backoff.")
 		}
@@ -153,6 +156,9 @@ func (e *Engine) initialCursor(ctx context.Context, a Account) (string, error) {
 	}
 	return str(v, key), nil
 }
+
+var errCursorExpired = errors.New("cloud change cursor expired")
+
 func (e *Engine) poll(ctx context.Context, a Account) (string, bool, error) {
 	cursor := a.Cursor
 	changed := false
@@ -218,8 +224,13 @@ func (e *Engine) listing(ctx context.Context, a Account, remote string) (string,
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	var stable []any
 	for i, en := range entries {
+		// Providers can reorder duplicates between the two recovery checks.
 		if i > 0 && entries[i-1].Path == en.Path {
-			return "", nil, problem("Duplicate cloud filenames must be resolved first")
+			continue
+		}
+		if i+1 < len(entries) && entries[i+1].Path == en.Path {
+			stable = append(stable, []any{en.Path, "duplicate"})
+			continue
 		}
 		modified := en.ModTime
 		if en.IsDir {

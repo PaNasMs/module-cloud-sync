@@ -238,3 +238,10 @@
 .cloud-progress .cloud-review dd {
   overflow-wrap: anywhere;
 }
+
+.cloud-exclusions {
+  overflow-wrap: anywhere;
+}
+.cloud-exclusions summary {
+  cursor: pointer;
+}

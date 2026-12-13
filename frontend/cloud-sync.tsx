@@ -64,6 +64,8 @@ type Task = {
   paused: number;
   recovery?: string;
   retry_at?: number;
+  excluded?: string[];
+  retry_count?: number;
   status: string;
   error: string;
   last_sync: number;
@@ -76,9 +78,11 @@ const taskStatus = (task: Task) =>
       ? "waitingRetry"
       : task.recovery === "history" && !task.paused
         ? "recovering"
-        : task.paused
+        : task.paused && !task.retry_count
           ? "paused"
-          : task.status;
+          : task.status === "idle" && task.excluded?.length
+            ? "partialSync"
+            : task.status;
 type State = {
   accounts: Account[];
   tasks: Task[];
@@ -515,7 +519,9 @@ export function CloudSyncPage() {
               title: t.name,
               group: tr("tasks"),
               note: `${providerLabel(state.accounts.find((a) => a.id === t.account)?.provider)} · ${tr(taskStatus(t))}`,
-              tone: t.error
+              tone: t.retry_at || t.recovery === "volume" || taskStatus(t) === "partialSync"
+                ? ("warn" as const)
+                : t.error
                 ? ("danger" as const)
                 : t.paused
                   ? ("idle" as const)
@@ -680,7 +686,14 @@ export function CloudSyncPage() {
                       </dl>
                       <TaskProgress locale={locale()} translate={tr} task={selectedTask} disconnected={query.isError} fetchedAt={query.dataUpdatedAt} />
                       {selectedTask.error && (
-                        <Notice error>{selectedTask.error}</Notice>
+                        <Notice error={!selectedTask.retry_at && !selectedTask.recovery}>{selectedTask.error}</Notice>
+                      )}
+                      {!!selectedTask.excluded?.length && (
+                        <details className="cloud-exclusions">
+                          <summary>{tr("excludedPaths")} ({selectedTask.excluded.length})</summary>
+                          <p>{tr("duplicateWarning")}</p>
+                          <ul>{selectedTask.excluded.map(path => <li key={path}><bdi>{path}</bdi></li>)}</ul>
+                        </details>
                       )}
                     </>
                   ) : (
