@@ -194,6 +194,8 @@ func redactTransferLog(text string) string {
 	return strings.Join(lines, "\n")
 }
 
+const genericTransferError = "Cloud operation failed. Check account access, folder availability and quota; reconnect if necessary."
+
 func transferFailure(log string) error {
 	text := strings.ToLower(log)
 	switch {
@@ -207,12 +209,47 @@ func transferFailure(log string) error {
 		return problem(transferSizeMessage)
 	case strings.Contains(text, "invalid_grant"), strings.Contains(text, "unauthorized"), strings.Contains(text, "invalid_access_token"):
 		return problem("Account authorization expired or access was denied. Reconnect the account.")
-	case strings.Contains(text, "429"), strings.Contains(text, "503"), strings.Contains(text, "502"), strings.Contains(text, "timeout"), strings.Contains(text, "connection refused"), strings.Contains(text, "no such host"):
+	case strings.Contains(text, "ratelimitexceeded"), strings.Contains(text, "connection reset"), strings.Contains(text, "temporary failure"), strings.Contains(text, "unexpected eof"), strings.Contains(text, "429"), strings.Contains(text, "503"), strings.Contains(text, "502"), strings.Contains(text, "timeout"), strings.Contains(text, "connection refused"), strings.Contains(text, "no such host"):
 		return problem("Cloud is unreachable; retry later.")
 	default:
-		return problem("Cloud operation failed. Check account access, folder availability and quota; reconnect if necessary.")
+		return problem(genericTransferError)
 	}
 }
+
+const duplicateWarning = "Skipped duplicate cloud paths. Rename the duplicates in the cloud to include them in the next sync."
+const unsafeDuplicates = "Cloud paths cannot be isolated safely. Rename the duplicate items in the cloud and retry."
+
+// listing sorts paths. Exclude both the exact object and any children on both
+// sides so a duplicate directory cannot redirect writes into an arbitrary copy.
+func duplicatePaths(entries []Entry) []string {
+	var paths []string
+	for i := 1; i < len(entries); i++ {
+		name := entries[i].Path
+		if entries[i-1].Path == name && (len(paths) == 0 || paths[len(paths)-1] != name) {
+			paths = append(paths, name)
+		}
+	}
+	return paths
+}
+
+func exclusionArgs(paths []string) ([]string, error) {
+	var args []string
+	total := 0
+	escape := strings.NewReplacer("\\", "\\\\", "*", "\\*", "?", "\\?", "[", "\\[", "]", "\\]", "{", "\\{", "}", "\\}")
+	for _, name := range paths {
+		if !fs.ValidPath(name) || name == "." || strings.HasPrefix(name, ".panasms-cloud-access-") || strings.ContainsAny(name, "\x00\r\n") || strings.TrimSpace(name) != name {
+			return nil, problem(unsafeDuplicates)
+		}
+		pattern := "/" + escape.Replace(name)
+		total += 2*len(pattern) + 64
+		if total > 128<<10 {
+			return nil, problem(unsafeDuplicates)
+		}
+		args = append(args, "--exclude", pattern, "--exclude", pattern+"/**")
+	}
+	return args, nil
+}
+
 func (e *Engine) runTask(ctx context.Context, t Task) error {
 	ctx, finish := e.startProgress(ctx, t.ID)
 	defer finish()
@@ -254,6 +291,11 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 	if err != nil {
 		return err
 	}
+	t.Excluded = duplicatePaths(entries)
+	filters, err := exclusionArgs(t.Excluded)
+	if err != nil {
+		return err
+	}
 	target := "cloud:" + t.Remote
 	if err = os.MkdirAll(work, 0700); err != nil {
 		return err
@@ -277,7 +319,7 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 		return nil
 	}
 	if t.Direction == "both" && (t.Initialized < 0 || t.Recovery == "history") {
-		return e.recoverHistory(ctx, a, t, work, check)
+		return e.recoverHistory(ctx, a, t, work, check, filters)
 	}
 	args := []string{}
 	if t.Direction == "both" {
@@ -341,6 +383,7 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 		backup := strings.TrimRight(dest, "/") + "/.panasms-cloud-versions/" + time.Now().UTC().Format("20060102T150405") + "-" + newID()[:8]
 		args = []string{"copy", source, dest, "--create-empty-src-dirs", "--backup-dir", backup}
 	}
+	args = append(args, filters...)
 	args = append(args, "--exclude", ".panasms-cloud-versions/**", "--exclude", ".panasms-cloud-conflicts/**", "--transfers", "2", "--checkers", "2")
 
 	ctx, cancel = context.WithTimeout(ctx, 24*time.Hour)
@@ -369,8 +412,31 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 		return err
 	}
 	setProgressPhase(ctx, "finishing")
-	if _, err = e.DB.Exec("UPDATE tasks SET status='idle',initialized=1,snapshot=?,last_sync=?,error='',recovery='',retry_at=0,retry_count=0 WHERE id=?", snapshot, time.Now().Unix(), t.ID); err != nil {
+	return e.finishSync(t, snapshot, "Synchronization completed")
+}
+
+func (e *Engine) finishSync(t Task, snapshot, message string) error {
+	tx, err := e.DB.Begin()
+	if err != nil {
 		return err
 	}
-	return e.event(t.ID, "success", "Synchronization completed")
+	defer tx.Rollback()
+	if len(t.Excluded) > 0 {
+		_, err = tx.Exec("INSERT OR REPLACE INTO exclusions(task,paths) VALUES(?,?)", t.ID, marshal(t.Excluded))
+	} else {
+		_, err = tx.Exec("DELETE FROM exclusions WHERE task=?", t.ID)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = tx.Exec("UPDATE tasks SET status='idle',initialized=1,snapshot=?,last_sync=?,error='',recovery='',retry_at=0,retry_count=0 WHERE id=?", snapshot, time.Now().Unix(), t.ID); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if len(t.Excluded) > 0 {
+		return e.event(t.ID, "warning", duplicateWarning)
+	}
+	return e.event(t.ID, "success", message)
 }

@@ -15,8 +15,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const diagnosticRetry = "Cloud Sync could not identify the failure. It will check the folders and retry automatically."
+const diagnosticStop = "Cloud Sync could not recover after repeated checks. Check folder access and free space, then retry."
+const interrupted = "Transfer interrupted; retrying automatically."
+
 func (e *Engine) initialize() error {
-	if _, err := e.DB.Exec("UPDATE tasks SET status='error',error='Transfer interrupted; retrying automatically.',recovery=CASE WHEN direction='both' THEN 'history' ELSE 'retry' END,retry_at=1,paused=1 WHERE status='running' AND paused=0"); err != nil {
+	// Older workers set retry_count on failure and cleared it on manual pause.
+	if _, err := e.DB.Exec("UPDATE tasks SET recovery='retry',retry_at=1,error=? WHERE direction!='github' AND status='error' AND paused=1 AND retry_count>0 AND retry_at=0 AND recovery='' AND error=?", diagnosticRetry, unknownFailure); err != nil {
+		return err
+	}
+	if _, err := e.DB.Exec("UPDATE tasks SET status='error',error=?,recovery=CASE WHEN direction='both' THEN 'history' ELSE 'retry' END,retry_at=1,paused=1 WHERE status='running' AND paused=0", interrupted); err != nil {
 		return err
 	}
 	if _, err := e.DB.Exec("UPDATE tasks SET status='idle',dirty=1 WHERE status='running' AND paused=1 AND recovery=''"); err != nil {
@@ -35,6 +43,16 @@ func (e *Engine) pauseError(id string, err error) {
 	}
 	var attempts int
 	_ = e.DB.QueryRow("SELECT retry_count FROM tasks WHERE id=?", id).Scan(&attempts)
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), errors.Is(err, errRotated):
+		recovery, message = "retry", interrupted
+	case message == unknownFailure || message == genericTransferError:
+		if attempts < 3 {
+			recovery, message = "retry", diagnosticRetry
+		} else {
+			message = diagnosticStop
+		}
+	}
 	var retryAt int64
 	if recovery != "" && recovery != "volume" {
 		retryAt = time.Now().Add(min(time.Minute*time.Duration(1<<min(attempts, 5)), 30*time.Minute)).Unix()
@@ -167,6 +185,10 @@ func (e *Engine) pollAccount(ctx context.Context, account Account, tasks []Task,
 	changed := false
 	if err == nil && needed {
 		cursor, changed, err = e.poll(pollCtx, a)
+		if errors.Is(err, errCursorExpired) {
+			cursor, err = e.initialCursor(pollCtx, a)
+			changed = true
+		}
 	}
 	dirty := []string{}
 	if err == nil && changed {
@@ -174,12 +196,9 @@ func (e *Engine) pollAccount(ctx context.Context, account Account, tasks []Task,
 			if t.Account != a.ID || t.Paused != 0 {
 				continue
 			}
-			var snapshot string
-			snapshot, _, err = e.listing(pollCtx, a, t.Remote)
-			if err != nil {
-				break
-			}
-			if snapshot != t.Snapshot {
+			// Let the worker retry a failed listing in task scope before writing.
+			snapshot, _, listErr := e.listing(pollCtx, a, t.Remote)
+			if listErr != nil || snapshot != t.Snapshot {
 				dirty = append(dirty, t.ID)
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,7 +33,7 @@ func recoveryKind(err error) string {
 
 // Never run a real resync against divergent folders: older rclone versions can
 // write local changes back into the cloud even when recovery must favor it.
-func (e *Engine) recoverHistory(ctx context.Context, a Account, t Task, work string, check func() error) error {
+func (e *Engine) recoverHistory(ctx context.Context, a Account, t Task, work string, check func() error, exclusions []string) error {
 	if err := check(); err != nil {
 		return err
 	}
@@ -40,6 +41,7 @@ func (e *Engine) recoverHistory(ctx context.Context, a Account, t Task, work str
 	remote := "cloud:" + t.Remote
 	markerRemote := strings.TrimRight(remote, "/") + "/" + marker
 	filters := []string{"--exclude", ".panasms-cloud-versions/**", "--exclude", ".panasms-cloud-conflicts/**", "--transfers", "2", "--checkers", "2"}
+	filters = append(filters, exclusions...)
 	run := func(args ...string) error {
 		if err := check(); err != nil {
 			return err
@@ -101,9 +103,12 @@ func (e *Engine) recoverHistory(ctx context.Context, a Account, t Task, work str
 	if err = run("check", t.Local, remote, "--download"); err != nil {
 		return err
 	}
-	snapshot, _, err := e.listing(ctx, a, t.Remote)
+	snapshot, entries, err := e.listing(ctx, a, t.Remote)
 	if err != nil {
 		return err
+	}
+	if !slices.Equal(t.Excluded, duplicatePaths(entries)) {
+		return problem(recoveryMessage)
 	}
 	temp, err := os.MkdirTemp(filepath.Dir(work), ".recovery-")
 	if err != nil {
@@ -145,8 +150,5 @@ func (e *Engine) recoverHistory(ctx context.Context, a Account, t Task, work str
 	if err = os.Rename(temp, work); err != nil {
 		return err
 	}
-	if _, err = e.DB.Exec("UPDATE tasks SET status='idle',initialized=1,snapshot=?,last_sync=?,error='',recovery='',retry_at=0,retry_count=0 WHERE id=?", snapshot, time.Now().Unix(), t.ID); err != nil {
-		return err
-	}
-	return e.event(t.ID, "success", "Synchronization history restored from the cloud. Replaced and local-only files were saved in .panasms-cloud-versions.")
+	return e.finishSync(t, snapshot, "Synchronization history restored from the cloud. Replaced and local-only files were saved in .panasms-cloud-versions.")
 }

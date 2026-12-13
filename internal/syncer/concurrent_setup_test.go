@@ -185,3 +185,44 @@ func TestWorkerSkipsAccountBeingReconnected(t *testing.T) {
 		}
 	}
 }
+
+func TestExpiredCursorRechecksAllFoldersAndIsolatesListingFailure(t *testing.T) {
+	e := fixture(t)
+	first := addTask(t, e, "download")
+	addTask(t, e, "download")
+	if _, err := e.DB.Exec("UPDATE accounts SET provider='drive',grant_id=?,owner=?,cursor='expired'", strings.Repeat("a", 32), e.Owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec("UPDATE tasks SET dirty=0"); err != nil {
+		t.Fatal(err)
+	}
+	e.HTTP = doFunc(func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/startPageToken") {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"startPageToken":"fresh"}`))}, nil
+		}
+		return &http.Response{StatusCode: 410, Body: http.NoBody}, nil
+	})
+	listed := 0
+	e.Runner = func(_ context.Context, _ Account, args []string, _ func() error) ([]byte, error) {
+		listed++
+		if args[1] == "cloud:"+first.Remote {
+			return nil, problem("unavailable")
+		}
+		return []byte(`[{"Path":"a"},{"Path":"a"}]`), nil
+	}
+	account, err := e.account(accountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := e.tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.pollAccount(context.Background(), account, tasks, map[string]time.Time{}, map[string]int{}) {
+		t.Fatal("account blocked")
+	}
+	state, err := e.State()
+	if err != nil || listed != 2 || state.Accounts[0].Cursor != "fresh" || state.Accounts[0].Error != "" || state.Tasks[0].Dirty != 1 || state.Tasks[1].Dirty != 1 {
+		t.Fatal(state, listed, err)
+	}
+}
