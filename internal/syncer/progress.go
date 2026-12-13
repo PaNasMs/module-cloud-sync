@@ -83,6 +83,9 @@ func commandPhase(args []string) string {
 	if len(args) > 0 {
 		switch args[0] {
 		case "lsjson", "cat":
+			if slices.Contains(args, "--hash-type") {
+				return "checking"
+			}
 			return "scanning"
 		case "check", "hashsum":
 			return "checking"

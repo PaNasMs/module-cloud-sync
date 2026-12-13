@@ -2,7 +2,10 @@ package syncer
 
 import (
 	"context"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -100,7 +103,7 @@ func (e *Engine) recoverHistory(ctx context.Context, a Account, t Task, work str
 	if err = run("sync", remote, t.Local, "--backup-dir", backup, "--checksum", "--max-delete", maxDelete, "--create-empty-src-dirs"); err != nil {
 		return err
 	}
-	if err = run("check", t.Local, remote, "--download"); err != nil {
+	if err = e.verifyRecovery(ctx, a, t, filters, check); err != nil {
 		return err
 	}
 	snapshot, entries, err := e.listing(ctx, a, t.Remote)
@@ -118,7 +121,7 @@ func (e *Engine) recoverHistory(ctx context.Context, a Account, t Task, work str
 	if err = run("bisync", t.Local, remote, "--resync", "--dry-run", "--workdir", temp); err != nil {
 		return err
 	}
-	if err = run("check", t.Local, remote, "--download"); err != nil {
+	if err = e.verifyRecovery(ctx, a, t, filters, check); err != nil {
 		return err
 	}
 	after, _, err := e.listing(ctx, a, t.Remote)
@@ -151,4 +154,100 @@ func (e *Engine) recoverHistory(ctx context.Context, a Account, t Task, work str
 		return err
 	}
 	return e.finishSync(t, snapshot, "Synchronization history restored from the cloud. Replaced and local-only files were saved in .panasms-cloud-versions.")
+}
+
+func (e *Engine) verifyRecovery(ctx context.Context, a Account, t Task, filters []string, check func() error) error {
+	algorithm, size := "md5", 16
+	if a.Provider == "dropbox" {
+		algorithm, size = "dropbox", 32
+	}
+	remote := "cloud:" + t.Remote
+	list := func(root string) (map[string]Entry, error) {
+		if err := check(); err != nil {
+			return nil, err
+		}
+		args := []string{"lsjson", root, "-R", "--files-only", "--hash-type", algorithm, "--no-mimetype", "--no-modtime"}
+		raw, err := e.run(ctx, a, append(args, filters...), check)
+		if err != nil {
+			return nil, err
+		}
+		var entries []Entry
+		if json.Unmarshal(raw, &entries) != nil || entries == nil {
+			return nil, problem("Cloud returned an invalid folder listing.")
+		}
+		files := make(map[string]Entry, len(entries))
+		for _, entry := range entries {
+			if _, exists := files[entry.Path]; exists || entry.IsDir || !fs.ValidPath(entry.Path) || entry.Path == "." {
+				return nil, problem(recoveryMessage)
+			}
+			files[entry.Path] = entry
+		}
+		return files, nil
+	}
+	local, err := list(t.Local)
+	if err != nil {
+		return err
+	}
+	cloud, err := list(remote)
+	if err != nil {
+		return err
+	}
+	marker := ".panasms-cloud-access-" + t.ID
+	if _, ok := cloud[marker]; !ok {
+		return problem(recoveryAccessMessage)
+	}
+	if _, ok := local[marker]; !ok {
+		return problem(recoveryAccessMessage)
+	}
+	if len(cloud) != len(local) {
+		return problem(recoveryMessage)
+	}
+	var fallback []string
+	for name, file := range cloud {
+		localFile, ok := local[name]
+		if !ok || file.Size != localFile.Size {
+			return problem(recoveryMessage)
+		}
+		hash := file.Hashes[algorithm]
+		if digest, err := hex.DecodeString(hash); err == nil && len(digest) == size && strings.EqualFold(hash, localFile.Hashes[algorithm]) {
+			continue
+		}
+		if strings.ContainsAny(name, "\r\n\x00") {
+			return problem("Cloud returned an invalid folder listing.")
+		}
+		fallback = append(fallback, name)
+	}
+	if len(fallback) == 0 {
+		return check()
+	}
+
+	// rclone cannot combine --files-from-raw with exclusion rules. Use only
+	// exact paths present in both filtered listings and require a match per path.
+	manifest, err := os.CreateTemp(e.Runtime, "verify-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(manifest.Name())
+	_, err = manifest.WriteString(strings.Join(fallback, "\n") + "\n")
+	closeErr := manifest.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err = check(); err != nil {
+		return err
+	}
+	raw, err := e.run(ctx, a, []string{"check", t.Local, remote, "--download", "--files-from-raw", manifest.Name(), "--match", "-", "--checkers", "2"}, check)
+	if err != nil {
+		return err
+	}
+	matches := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	slices.Sort(matches)
+	slices.Sort(fallback)
+	if !slices.Equal(matches, fallback) {
+		return problem(recoveryMessage)
+	}
+	return check()
 }
