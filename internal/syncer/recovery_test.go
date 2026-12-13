@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -363,7 +364,7 @@ func TestRealRcloneDuplicateIsolation(t *testing.T) {
 		}
 		e.Runner = func(ctx context.Context, a Account, args []string, check func() error) ([]byte, error) {
 			data, err := e.runProcess(ctx, a, args, check)
-			if args[0] == "lsjson" && err == nil {
+			if args[0] == "lsjson" && err == nil && !slices.Contains(args, "--files-only") {
 				var entries []Entry
 				if err := json.Unmarshal(data, &entries); err != nil {
 					t.Fatal(err)
@@ -610,6 +611,101 @@ func TestRealRcloneChangedConflictCopiesStopBeforePropagation(t *testing.T) {
 			data, err := os.ReadFile(filepath.Join(task.Remote, "note..path2"))
 			if err != nil || string(data) != "B" {
 				t.Fatal(string(data), err)
+			}
+		})
+	}
+}
+
+func TestRealRcloneSelectiveRecoveryVerification(t *testing.T) {
+	if _, err := exec.LookPath("rclone"); err != nil {
+		t.Skip("rclone unavailable")
+	}
+	for _, provider := range []string{"drive", "dropbox"} {
+		t.Run(provider, func(t *testing.T) {
+			e := fixture(t)
+			task := addTask(t, e, "both")
+			a, err := e.account(accountID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const selected = "#same size [1].txt"
+			for _, root := range []string{task.Local, task.Remote} {
+				for _, name := range []string{selected, "skip.txt", ".panasms-cloud-access-" + task.ID} {
+					if err := os.WriteFile(filepath.Join(root, name), []byte("original"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			check := func() error { return nil }
+			verify := func() error {
+				return e.verifyRecovery(context.Background(), Account{Provider: provider}, task, nil, check)
+			}
+			mode := "match"
+			downloads := 0
+			e.Runner = func(ctx context.Context, _ Account, args []string, guard func() error) ([]byte, error) {
+				if args[0] == "check" {
+					downloads++
+					idx := slices.Index(args, "--files-from-raw")
+					if idx < 0 || !slices.Contains(args, "--download") {
+						t.Fatal(args)
+					}
+					raw, err := os.ReadFile(args[idx+1])
+					if err != nil || string(raw) != selected+"\n" {
+						t.Fatal(string(raw), err)
+					}
+					if mode == "partial" {
+						return nil, nil
+					}
+				}
+				raw, err := e.runProcess(ctx, a, args, guard)
+				if err != nil || args[0] != "lsjson" || args[1] == task.Local {
+					return raw, err
+				}
+				var entries []Entry
+				if err := json.Unmarshal(raw, &entries); err != nil {
+					t.Fatal(err)
+				}
+				for i, item := range entries {
+					if item.Path != selected {
+						continue
+					}
+					switch mode {
+					case "missing", "partial":
+						entries[i].Hashes = nil
+					case "invalid":
+						entries[i].Hashes = map[string]string{"md5": "x", "dropbox": "x"}
+					case "duplicate":
+						entries = append(entries, item)
+					case "different":
+						entries[i].Size++
+					case "absent":
+						entries = slices.Delete(entries, i, i+1)
+					}
+					break
+				}
+				return json.Marshal(entries)
+			}
+			if err := verify(); err != nil || downloads != 0 {
+				t.Fatal(err, downloads)
+			}
+			for _, mode = range []string{"missing", "invalid", "partial", "duplicate", "different", "absent"} {
+				downloads = 0
+				err := verify()
+				shouldPass := mode == "missing" || mode == "invalid"
+				if (err == nil) != shouldPass || (downloads == 1) != (shouldPass || mode == "partial") {
+					t.Fatal(mode, err, downloads)
+				}
+			}
+			mode = "changed"
+			downloads = 0
+			if err := os.WriteFile(filepath.Join(task.Local, selected), []byte("modified"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := verify(); err == nil || downloads != 1 {
+				t.Fatal("same-size corruption accepted", err, downloads)
+			}
+			if files, _ := filepath.Glob(filepath.Join(e.Runtime, "verify-*")); len(files) != 0 {
+				t.Fatal(files)
 			}
 		})
 	}

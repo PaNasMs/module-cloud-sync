@@ -234,8 +234,11 @@ cloud as the reference and preserves local changes in a backup.
    move to `.panasms-cloud-versions/recovery-<timestamp>-<id>` and are not
    uploaded. These backups are excluded from synchronization and kept for manual
    review. Recovery needs enough free local space and write permission.
-4. Content checks and a dry-run resync build fresh history in a separate
-   directory. The cloud listing must not change during this step. Snapshots
+4. Cloud Sync compares paths, sizes and checksums before and after the dry-run
+   resync. It computes checksums on the NAS and uses Google Drive MD5 or
+   Dropbox content hashes. Only files with missing, invalid or mismatched
+   checksums need a downloaded content check. Missing files, size differences
+   or failed checks stop the rebuild. The cloud listing must stay stable. Snapshots
    compare file paths, sizes, times and hashes, and folder paths without folder
    times, because Dropbox keeps no folder times and reports the listing time.
 5. The previous history is kept outside the active work directory, and normal
