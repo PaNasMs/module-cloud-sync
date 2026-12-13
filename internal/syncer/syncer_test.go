@@ -433,6 +433,25 @@ func TestRealRcloneEmptyTwoWayThenChanges(t *testing.T) {
 	}
 }
 
+func TestRetryStatusContext(t *testing.T) {
+	for _, code := range []string{"429", "502", "503"} {
+		for _, line := range []string{
+			`{"msg":"directory not found","time":"2026-12-13T21:23:23.111` + code + `Z","object":"timeout/file","source":"walk.go:503"}`,
+			"directory not found: /archive/" + code + ".txt",
+			"directory not found: size 111" + code,
+		} {
+			if err := transferFailure(line); err.Error() != genericTransferError {
+				t.Errorf("%s: %v", line, err)
+			}
+		}
+		for _, line := range []string{"HTTP/2 " + code, "googleapi: Error " + code + ": failure", `{"msg":"operation failed","error":"` + code + `"}`} {
+			if err := transferFailure(line); recoveryKind(err) != "retry" {
+				t.Errorf("%s: %v", line, err)
+			}
+		}
+	}
+}
+
 func TestTransferFailureClassificationAndRedaction(t *testing.T) {
 	for _, tc := range []struct{ log, want string }{
 		{"dial tcp: connection refused", "Cloud is unreachable; retry later."},
