@@ -298,5 +298,9 @@
   {
     "key": "invalidPolicy",
     "en": "Invalid conflict preference."
+  },
+  {
+    "key": "vaultAccess",
+    "en": "OneDrive cannot list this location. Choose a folder outside Personal Vault and check for inaccessible shortcuts."
   }
 ]

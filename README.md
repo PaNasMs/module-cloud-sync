@@ -99,6 +99,11 @@ Link the account in your profile, choose OneDrive in Cloud Sync and approve
 offline access. The core retains the refresh token. You cannot sign in to
 PaNasMs with this account.
 
+OneDrive root sync skips an inaccessible Personal Vault when rclone reports
+its invalid handle under the English, Russian, Ukrainian or Polish vault name.
+Other listing errors stop the task. Select a regular folder to avoid unsupported
+shortcuts in the root.
+
 Each connection uses the default personal or business drive. Shared libraries
 are outside this scope. The worker follows [Microsoft Graph delta pages](https://learn.microsoft.com/en-us/graph/api/driveitem-delta?view=graph-rest-1.0)
 and checks the folder again if a cursor expires. A reconnect must lead to the

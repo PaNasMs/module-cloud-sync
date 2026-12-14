@@ -215,5 +215,7 @@
   "policyUnconfirmed": "Could not confirm the saved preference. Check the account and try again.",
   "conflictStopped": "Cloud Sync could not safely resolve a conflict. Check both versions and the .panasms-cloud-conflicts folder on the NAS.",
   "conflictArchived": "Cloud Sync applied the account preference and saved the other version in .panasms-cloud-conflicts on the NAS.",
-  "invalidPolicy": "Invalid conflict preference."
+  "invalidPolicy": "Invalid conflict preference.",
+  "vaultNotice": "Cloud Sync skips Personal Vault when OneDrive blocks access to it.",
+  "vaultAccess": "OneDrive cannot list this location. Choose a folder outside Personal Vault and check for inaccessible shortcuts."
 }

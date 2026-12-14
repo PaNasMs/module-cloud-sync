@@ -217,7 +217,17 @@ type Entry struct {
 }
 
 func (e *Engine) listing(ctx context.Context, a Account, remote string) (string, []Entry, error) {
-	raw, err := e.run(ctx, a, []string{"lsjson", "cloud:" + remote, "-R", "--hash"}, nil)
+	return e.scan(ctx, &a, remote)
+}
+
+func (e *Engine) scan(ctx context.Context, a *Account, remote string) (string, []Entry, error) {
+	args := []string{"lsjson", "cloud:" + remote, "-R", "--hash"}
+	raw, err := e.run(ctx, *a, append(args, a.vaultFilters()...), nil)
+	var vault *vaultListingError
+	if remote == "" && a.vault == "" && errors.As(err, &vault) {
+		a.vault = vault.name
+		raw, err = e.run(ctx, *a, append(args, a.vaultFilters()...), nil)
+	}
 	if err != nil {
 		return "", nil, err
 	}
