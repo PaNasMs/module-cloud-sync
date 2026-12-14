@@ -2,7 +2,7 @@
   "id": "cloud-sync",
   "title": "Cloud Sync",
   "description": "Sync Google Drive, OneDrive and Dropbox folders and back up GitHub repositories.",
-  "version": "0.1.50",
+  "version": "0.1.51",
   "api": 1,
   "core": ">=0.2.19,<0.3.0",
   "architecture": "arm64",

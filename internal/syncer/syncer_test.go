@@ -866,3 +866,66 @@ func TestOneDriveAccountAndChanges(t *testing.T) {
 		t.Fatal("invalid drive id")
 	}
 }
+
+func TestOneDriveVaultLogs(t *testing.T) {
+	const name = "Личное хранилище"
+	const detail = "error listing: couldn't list files: invalidRequest: " + invalidVaultHandle
+	for _, line := range []string{"2026/12/14 12:44:53 ERROR : " + name + ": " + detail, marshal(map[string]string{"level": "error", "object": name, "msg": detail}), marshal(map[string]string{"level": "error", "msg": name + ": " + detail})} {
+		if got := vaultFromLog(redactTransferLog(line)); got != name {
+			t.Fatal(got)
+		}
+	}
+	for _, line := range []string{"ERROR : ordinary: " + detail, "ERROR : nested/Personal Vault: " + detail, "ERROR : Personal Vault: error listing: timeout\n" + detail} {
+		if vaultFromLog(line) != "" {
+			t.Fatal(line)
+		}
+	}
+}
+
+func TestRealRcloneVaultFilter(t *testing.T) {
+	if _, err := exec.LookPath("rclone"); err != nil {
+		t.Skip("rclone unavailable")
+	}
+	e := fixture(t)
+	task := addTask(t, e, "both")
+	const vault = "Личное хранилище"
+	for _, dir := range []string{vault, "nested/" + vault} {
+		if err := os.MkdirAll(filepath.Join(task.Remote, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(task.Remote, dir, "document"), []byte("original"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	taskRoot := task.Remote
+	task.Remote = ""
+	attempts := 0
+	e.Runner = func(ctx context.Context, a Account, args []string, check func() error) ([]byte, error) {
+		args = append([]string(nil), args...)
+		for i, s := range args {
+			if s == "cloud:" {
+				if a.vault == "" {
+					if args[0] != "lsjson" {
+						t.Fatal("unfiltered transfer")
+					}
+					attempts++
+					return nil, &vaultListingError{vault}
+				}
+				args[i] = "cloud:" + taskRoot
+			}
+		}
+		return e.runProcess(ctx, a, args, check)
+	}
+	if err := e.runTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	if attempts != 1 {
+		t.Fatal(attempts)
+	}
+	if _, err := os.Stat(filepath.Join(task.Local, vault, "document")); !os.IsNotExist(err) {
+		t.Fatal("vault copied", err)
+	}
+	if data, err := os.ReadFile(filepath.Join(task.Local, "nested", vault, "document")); err != nil || string(data) != "original" {
+		t.Fatal("nested folder skipped", err)
+	}
+}

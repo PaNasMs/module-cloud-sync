@@ -16,6 +16,7 @@ import (
 )
 
 type Account struct {
+	vault    string // Scoped to one scan and its subsequent transfers.
 	Policy   string `json:"conflictPolicy"`
 	ID       string `json:"id"`
 	Provider string `json:"provider"`

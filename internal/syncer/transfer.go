@@ -124,6 +124,14 @@ func (e *Engine) runProcess(ctx context.Context, a Account, args []string, check
 					diagnostic = strings.ReplaceAll(diagnostic, token.Access.AccessToken, "[redacted]")
 				}
 				_ = atomicFile(filepath.Join(e.Root, a.ID+".last-error.log"), []byte(diagnostic))
+				if a.Provider == "onedrive" && strings.HasPrefix(a.Identity, "personal:") && strings.Contains(diagnostic, invalidVaultHandle) {
+					if args[0] == "lsjson" && args[1] == "cloud:" && slices.Contains(args, "-R") {
+						if name := vaultFromLog(diagnostic); name != "" {
+							return nil, &vaultListingError{name}
+						}
+					}
+					return nil, problem(inaccessibleOneDrive)
+				}
 				return nil, transferFailure(logs.b.String())
 			}
 			if args[0] == "bisync" && progress != nil && (a.Policy == "cloud" || a.Policy == "local") {
@@ -381,7 +389,7 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 		return err
 	}
 	listingCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	snapshot, entries, err := e.listing(listingCtx, a, t.Remote)
+	snapshot, entries, err := e.scan(listingCtx, &a, t.Remote)
 	cancel()
 	if err != nil {
 		return err
@@ -392,6 +400,7 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 	if err != nil {
 		return err
 	}
+	filters = append(filters, a.vaultFilters()...)
 	target := "cloud:" + t.Remote
 	if err = os.MkdirAll(work, 0700); err != nil {
 		return err

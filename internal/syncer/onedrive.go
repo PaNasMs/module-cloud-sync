@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"strings"
@@ -54,4 +55,40 @@ func (e *Engine) oneDriveChanges(ctx context.Context, a Account, cursor string) 
 		cursor = next
 	}
 	return "", false, invalid
+}
+
+const invalidVaultHandle = "invalidResourceId: ObjectHandle is Invalid"
+const inaccessibleOneDrive = "OneDrive cannot list this location. Choose a folder outside Personal Vault and check for inaccessible shortcuts."
+
+type vaultListingError struct{ name string }
+
+func (e *vaultListingError) Error() string { return inaccessibleOneDrive }
+func (e *vaultListingError) Unwrap() error { return problem(inaccessibleOneDrive) }
+
+// rclone 1.60 reports the localized vault shortcut as a directory. Only
+// exclude a known root name when Graph rejects its handle on that same line.
+var vaultLine = regexp.MustCompile(`(?m)^(?:[0-9/: -]+)?ERROR +: (Personal Vault|Личное хранилище|Особисте сховище|Magazyn osobisty): error listing: [^\r\n]*` + invalidVaultHandle)
+
+func vaultFromLog(log string) string {
+	for _, line := range strings.Split(log, "\n") {
+		var entry struct{ Level, Object, Msg string }
+		if strings.HasPrefix(line, "{") && json.Unmarshal([]byte(line), &entry) == nil && entry.Level == "error" {
+			if entry.Object != "" {
+				entry.Msg = entry.Object + ": " + entry.Msg
+			}
+			if !strings.ContainsAny(entry.Msg, "\r\n") {
+				line = "ERROR : " + entry.Msg
+			}
+		}
+		if match := vaultLine.FindStringSubmatch(line); match != nil {
+			return match[1]
+		}
+	}
+	return ""
+}
+func (a Account) vaultFilters() []string {
+	if a.vault == "" {
+		return nil
+	}
+	return []string{"--exclude", "/" + a.vault + "/**"}
 }

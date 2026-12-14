@@ -1199,6 +1199,7 @@ export function CloudSyncPage() {
                     </dl>
                     <Notice>
                       {tr(isGitHub ? "repositoryHelp" : direction === "both" ? "bothHelp" : "copyHelp")}
+                      {chosenAccount?.provider === "onedrive" && !remote && " " + tr("vaultNotice")}
                     </Notice>
                   </>
                 )}
