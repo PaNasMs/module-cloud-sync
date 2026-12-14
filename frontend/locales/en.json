@@ -3,7 +3,7 @@
   "readFailed": "Could not load data.",
   "readStale": "Refresh failed. Showing the last available data.",
   "title": "Cloud Sync",
-  "subtitle": "Google Drive · Dropbox · GitHub",
+  "subtitle": "Google Drive · OneDrive · Dropbox · GitHub",
   "addAccount": "Add connection",
   "noAccounts": "No connected accounts",
   "reconnect": "Reconnect account",

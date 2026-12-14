@@ -1,7 +1,7 @@
 {
   "name": "@panasms/module-cloud-sync",
   "private": true,
-  "version": "0.1.47",
+  "version": "0.1.50",
   "type": "module",
   "scripts": {
     "build": "tsc && vite build",
@@ -26,7 +26,7 @@
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@panasms/module-sdk": "https://github.com/PaNasMs/module-sdk/archive/6dac2bbf79ebb153ac1fd09e7eee083244915669.tar.gz",
+    "@panasms/module-sdk": "https://github.com/PaNasMs/module-sdk/archive/fa7b9690fb39b5fb8d1eb2276cb7e81d90f11c9a.tar.gz",
     "@tailwindcss/vite": "^4.3.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",

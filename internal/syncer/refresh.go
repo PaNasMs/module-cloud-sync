@@ -14,8 +14,16 @@ import (
 
 // The child receives a per-run capability, never the provider's refresh token.
 func (e *Engine) refreshConfig(ctx context.Context, a Account) (string, func(), error) {
-	if a.Provider != "drive" && a.Provider != "dropbox" {
+	if a.Provider != "drive" && a.Provider != "dropbox" && a.Provider != "onedrive" {
 		return e.config(a), func() {}, nil
+	}
+	var extra string
+	if a.Provider == "onedrive" {
+		config, err := oneDriveConfig(a.Identity)
+		if err != nil {
+			return "", nil, err
+		}
+		extra = config
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -54,7 +62,7 @@ func (e *Engine) refreshConfig(ctx context.Context, a Account) (string, func(), 
 	cached, _ := e.cachedToken(a.ID)
 	access := cached.Access
 	token := map[string]any{"access_token": access.AccessToken, "token_type": "Bearer", "expiry": access.ExpiresAt, "refresh_token": secret}
-	_, err = file.WriteString("[cloud]\ntype = " + a.Provider + "\ntoken_url = http://" + l.Addr().String() + "/\ntoken = " + marshal(token) + "\n")
+	_, err = file.WriteString("[cloud]\ntype = " + a.Provider + "\n" + extra + "token_url = http://" + l.Addr().String() + "/\ntoken = " + marshal(token) + "\n")
 	closeErr := file.Close()
 	if err != nil || closeErr != nil {
 		l.Close()
@@ -69,6 +77,6 @@ func (e *Engine) refreshConfig(ctx context.Context, a Account) (string, func(), 
 }
 
 func scopeAllowed(provider, scope string) bool {
-	return (provider == "github" && scope == "repo") || (provider == "drive" && (scope == "https://www.googleapis.com/auth/drive" || scope == "https://www.googleapis.com/auth/drive.readonly")) ||
+	return (provider == "onedrive" && scope == oneDriveScope) || (provider == "github" && scope == "repo") || (provider == "drive" && (scope == "https://www.googleapis.com/auth/drive" || scope == "https://www.googleapis.com/auth/drive.readonly")) ||
 		(provider == "dropbox" && scope == "account_info.read files.metadata.read files.content.read files.content.write")
 }

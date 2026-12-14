@@ -39,7 +39,7 @@ func (e *Engine) config(a Account) string {
 	return filepath.Join(e.Root, a.ID+".conf")
 }
 func (e *Engine) ensure(ctx context.Context, a Account, force bool) (bool, error) {
-	if a.Provider != "drive" && a.Provider != "dropbox" && a.Provider != "github" {
+	if a.Provider != "drive" && a.Provider != "dropbox" && a.Provider != "onedrive" && a.Provider != "github" {
 		return false, nil
 	}
 	if a.Grant == "" || !validGrant(a.Grant) || a.Owner != e.Owner {
@@ -68,7 +68,7 @@ func (e *Engine) ensure(ctx context.Context, a Account, force bool) (bool, error
 		return false, &Failure{"Cloud permission belongs to another provider or lacks file access", true}
 	}
 	changed := !ok || old.Access.AccessToken != access.AccessToken
-	if changed && a.Provider != "github" {
+	if changed && a.Provider != "github" && a.Provider != "onedrive" {
 		v := map[string]any{"access_token": access.AccessToken, "token_type": "Bearer", "expiry": access.ExpiresAt}
 		if err = atomicFile(e.config(a), []byte("[cloud]\ntype = "+a.Provider+"\ntoken = "+marshal(v)+"\n")); err != nil {
 			return false, err
@@ -139,6 +139,10 @@ func (e *Engine) api(ctx context.Context, a Account, address string, body any) (
 }
 func str(m map[string]any, k string) string { s, _ := m[k].(string); return s }
 func (e *Engine) initialCursor(ctx context.Context, a Account) (string, error) {
+	if a.Provider == "onedrive" {
+		cursor, _, err := e.oneDriveChanges(ctx, a, graphRoot+"/root/delta?token=latest")
+		return cursor, err
+	}
 	address := "https://www.googleapis.com/drive/v3/changes/startPageToken"
 	key := "startPageToken"
 	var body any
@@ -165,6 +169,9 @@ func (e *Engine) poll(ctx context.Context, a Account) (string, bool, error) {
 	if cursor == "" {
 		c, err := e.initialCursor(ctx, a)
 		return c, true, err
+	}
+	if a.Provider == "onedrive" {
+		return e.oneDriveChanges(ctx, a, cursor)
 	}
 	for range 100 {
 		var v map[string]any
@@ -245,7 +252,7 @@ func (e *Engine) listing(ctx context.Context, a Account, remote string) (string,
 }
 func (e *Engine) saveAccount(ctx context.Context, p map[string]any) (any, error) {
 	provider := str(p, "provider")
-	if provider != "drive" && provider != "dropbox" && provider != "github" {
+	if provider != "drive" && provider != "dropbox" && provider != "onedrive" && provider != "github" {
 		return nil, problem("Unsupported provider")
 	}
 	id := str(p, "id")
@@ -296,6 +303,9 @@ func (e *Engine) saveAccount(ctx context.Context, p map[string]any) (any, error)
 		return nil, err
 	}
 	address := "https://www.googleapis.com/drive/v3/about?fields=user"
+	if provider == "onedrive" {
+		address = graphRoot + "?$select=id,driveType"
+	}
 	if provider == "dropbox" {
 		address = "https://api.dropboxapi.com/2/users/get_current_account"
 	}
@@ -306,7 +316,12 @@ func (e *Engine) saveAccount(ctx context.Context, p map[string]any) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	if provider == "drive" {
+	if provider == "onedrive" {
+		a.Identity = str(data, "driveType") + ":" + str(data, "id")
+		if _, err := oneDriveConfig(a.Identity); err != nil {
+			return nil, err
+		}
+	} else if provider == "drive" {
 		u, _ := data["user"].(map[string]any)
 		a.Identity = str(u, "permissionId")
 	} else {

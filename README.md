@@ -1,12 +1,12 @@
 # PaNasMs Cloud Sync module
 
 Cloud Sync is the [PaNasMs](https://github.com/PaNasMs/panasms) module that keeps
-NAS folders in sync with Google Drive and Dropbox folders. PaNasMs is a browser
+NAS folders in sync with Google Drive, OneDrive and Dropbox folders. PaNasMs is a browser
 panel for managing a NAS on Debian-based Linux. Each user can connect several
 accounts per provider and run several independent folder pairs per account.
 Project website: <https://panasms.github.io/>.
 
-The current version is 0.1.33. It requires PaNasMs core `>=0.2.19,<0.3.0` and
+Cloud Sync requires PaNasMs core `>=0.2.19,<0.3.0` and
 module API 1, and is published for ARM64 and AMD64.
 
 ## Install
@@ -64,6 +64,21 @@ maintenance disabled. Tokens are provided through the child environment, never
 stored in `.git/config`, command arguments or task logs. The core keeps GitHub
 OAuth credentials encrypted; unlike Google/Dropbox, GitHub tokens may have no
 provider expiry. The broker limits how long modules cache them.
+
+### OneDrive
+
+Use a core that lists OneDrive in **Settings → External connections**.
+Register a Microsoft web application for personal and organizational accounts.
+Copy the redirect URI from Settings and enable delegated User.Read and
+Files.ReadWrite. Enter the application ID and secret value on the NAS.
+Link the account in your profile, choose OneDrive in Cloud Sync and approve
+offline access. The core retains the refresh token. You cannot sign in to
+PaNasMs with this account.
+
+Each connection uses the default personal or business drive. Shared libraries
+are outside this scope. The worker follows [Microsoft Graph delta pages](https://learn.microsoft.com/en-us/graph/api/driveitem-delta?view=graph-rest-1.0)
+and checks the folder again if a cursor expires. A reconnect must lead to the
+same drive. Recovery downloads file contents when matching hashes are unavailable.
 
 ### Dropbox
 
@@ -123,7 +138,7 @@ its ID is kept in the `sync` URL parameter. Connections without tasks are listed
 separately so you can add a task or remove them.
 
 Running tasks show a named phase and an indeterminate activity indicator.
-Google Drive and Dropbox show completed file and byte counts, plus current speed
+Google Drive, OneDrive and Dropbox show completed file and byte counts, plus current speed
 for transfers and content verification. Counts describe the current stage and
 can reset when the next stage starts. rclone totals grow while more files are
 discovered, so they are not presented as final totals, percentages or remaining
@@ -325,7 +340,7 @@ Never replace an existing signed version.
 
 ## Not supported yet
 
-OneDrive, Synology Drive and QuickConnect.
+Synology Drive and QuickConnect.
 
 ## License
 

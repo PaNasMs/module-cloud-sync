@@ -3,7 +3,7 @@
   "readFailed": "Не вдалося завантажити дані.",
   "readStale": "Не вдалося оновити дані. Показано останні доступні відомості.",
   "title": "Хмарна синхронізація",
-  "subtitle": "Google Drive · Dropbox · GitHub",
+  "subtitle": "Google Drive · OneDrive · Dropbox · GitHub",
   "addAccount": "Додати підключення",
   "noAccounts": "Немає підключених облікових записів",
   "reconnect": "Перепідключити обліковий запис",
