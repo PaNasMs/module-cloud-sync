@@ -710,3 +710,166 @@ func TestRealRcloneSelectiveRecoveryVerification(t *testing.T) {
 		})
 	}
 }
+
+func TestRealRcloneRejoinCloudOnly(t *testing.T) {
+	if _, err := exec.LookPath("rclone"); err != nil {
+		t.Skip("rclone unavailable")
+	}
+	for _, mode := range []string{"initial", "normal", "history", "stale", "identical", "retry"} {
+		t.Run(mode, func(t *testing.T) {
+			e := fixture(t)
+			task := addTask(t, e, "both")
+			const name = "page-06.pdf"
+			for _, file := range []string{name, "stable"} {
+				if err := os.WriteFile(filepath.Join(task.Remote, file), []byte("original"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := func() {
+				t.Helper()
+				tasks, err := e.tasks()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = e.runTask(context.Background(), tasks[0]); err != nil {
+					t.Fatal(err)
+				}
+			}
+			saved := map[string][]byte{}
+			if mode != "initial" {
+				run()
+				if mode == "stale" || mode == "identical" || mode == "retry" {
+					files, _ := filepath.Glob(filepath.Join(e.Root, "tasks", task.ID, "*.lst"))
+					if len(files) != 2 {
+						t.Fatal(files)
+					}
+					for _, file := range files {
+						data, err := os.ReadFile(file)
+						if err != nil {
+							t.Fatal(err)
+						}
+						saved[file] = data
+					}
+				}
+				if mode != "identical" {
+					if err := os.Remove(filepath.Join(task.Local, name)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode == "history" {
+					if _, err := e.DB.Exec("UPDATE tasks SET initialized=-1"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			e.Runner = func(ctx context.Context, a Account, args []string, check func() error) ([]byte, error) {
+				data, err := e.runProcess(ctx, a, args, check)
+				if args[0] == "lsjson" && err == nil && !slices.Contains(args, "--files-only") {
+					var entries []Entry
+					if err := json.Unmarshal(data, &entries); err != nil {
+						t.Fatal(err)
+					}
+					return json.Marshal(append(entries, Entry{Path: name, Size: 8}))
+				}
+				return data, err
+			}
+			run()
+			for file, data := range saved {
+				if err := os.WriteFile(file, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.Runner = nil
+			if mode == "retry" {
+				if _, err := e.DB.Exec("CREATE TRIGGER fail_completion BEFORE UPDATE OF last_sync ON tasks BEGIN SELECT RAISE(FAIL,'completion failed'); END"); err != nil {
+					t.Fatal(err)
+				}
+				tasks, err := e.tasks()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = e.runTask(context.Background(), tasks[0]); err == nil || !strings.Contains(err.Error(), "completion failed") {
+					t.Fatal(err)
+				}
+				if _, err = e.DB.Exec("DROP TRIGGER fail_completion"); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Remove(filepath.Join(task.Local, name)); err != nil {
+					t.Fatal(err)
+				}
+				run()
+				for _, dir := range []string{task.Local, task.Remote} {
+					if _, err = os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+						t.Fatal("later deletion lost", dir, err)
+					}
+				}
+				return
+			}
+			run()
+			for _, dir := range []string{task.Remote, task.Local} {
+				data, err := os.ReadFile(filepath.Join(dir, name))
+				if err != nil || string(data) != "original" {
+					t.Errorf("%s: %q %v", dir, data, err)
+				}
+			}
+		})
+	}
+}
+
+func TestProviderLimits(t *testing.T) {
+	for _, tc := range []struct {
+		failure string
+		retry   bool
+	}{
+		{"HTTP 429 Too Many Requests", true},
+		{"googleapi: Error 403: userRateLimitExceeded", true},
+		{"googleapi: Error 403: storageQuotaExceeded", false},
+		{"Dropbox: insufficient_space", false},
+	} {
+		t.Run(tc.failure, func(t *testing.T) {
+			e := fixture(t)
+			task := addTask(t, e, "download")
+			e.pauseError(task.ID, transferFailure(tc.failure))
+			next := map[string]time.Time{accountID: time.Now().Add(time.Hour)}
+			cycle := func() { e.cycle(context.Background(), next, map[string]int{}, func(bool) {}) }
+			attempts := 0
+			e.Runner = func(_ context.Context, _ Account, args []string, _ func() error) ([]byte, error) {
+				if args[0] == "lsjson" {
+					return []byte("[]"), nil
+				}
+				if args[0] != "copy" {
+					t.Fatal(args)
+				}
+				attempts++
+				return nil, nil
+			}
+			if !tc.retry {
+				for range 3 {
+					if _, err := e.DB.Exec("UPDATE tasks SET paused=0 WHERE id=?", task.ID); err != nil {
+						t.Fatal(err)
+					}
+					e.pauseError(task.ID, transferFailure(tc.failure))
+				}
+			}
+			for range 20 {
+				cycle()
+			}
+			tasks, err := e.tasks()
+			if err != nil || attempts != 0 || tasks[0].Paused != 1 || (tasks[0].RetryAt > 0) != tc.retry {
+				t.Fatal(tasks, attempts, err)
+			}
+			if tc.retry {
+				if _, err = e.DB.Exec("UPDATE tasks SET retry_at=1"); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err = e.taskAction("task.resume", task.ID); err != nil {
+				t.Fatal(err)
+			}
+			cycle()
+			tasks, err = e.tasks()
+			if err != nil || attempts != 1 || tasks[0].Paused != 0 || tasks[0].Status != "idle" || tasks[0].RetryCount != 0 {
+				t.Fatal(tasks, attempts, err)
+			}
+		})
+	}
+}
