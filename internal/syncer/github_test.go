@@ -62,6 +62,16 @@ func TestRepositoryAllRefsAndLocalProtection(t *testing.T) {
 	if strings.Contains(string(config), "test-secret") {
 		t.Fatal("credential persisted")
 	}
+	expired := "refs/panasms/history/20000101T000000-01234567/remotes/origin/old"
+	fixtureGit(t, tgt, "update-ref", expired, first)
+	fixtureGit(t, tgt, "config", "--local", "panasms.retentionDays", "invalid")
+	if err := update(); err == nil {
+		t.Fatal("invalid retention accepted")
+	}
+	if fixtureGit(t, tgt, "rev-parse", expired) != first {
+		t.Fatal("invalid policy removed history")
+	}
+	fixtureGit(t, tgt, "config", "--local", "panasms.retentionDays", "90")
 	os.WriteFile(filepath.Join(src, "data"), []byte("second"), 0664)
 	fixtureGit(t, src, "commit", "-am", "second")
 	if err := update(); err != nil {
@@ -72,6 +82,9 @@ func TestRepositoryAllRefsAndLocalProtection(t *testing.T) {
 		t.Fatal(string(data))
 	}
 	history := fixtureGit(t, tgt, "for-each-ref", "--format=%(objectname)", "refs/panasms/history/")
+	if fixtureGit(t, tgt, "for-each-ref", "--format=%(refname)", expired) != "" {
+		t.Fatal("expired ref retained")
+	}
 	if !strings.Contains(history, first) {
 		t.Fatal("old refs not retained")
 	}
@@ -84,6 +97,7 @@ func TestRepositoryAllRefsAndLocalProtection(t *testing.T) {
 		t.Fatal("local edit lost")
 	}
 	fixtureGit(t, tgt, "checkout", "--", "data")
+	second := fixtureGit(t, src, "rev-parse", "HEAD")
 	fixtureGit(t, src, "reset", "--hard", first)
 	if err := update(); err == nil {
 		t.Fatal("remote rewind must not discard local history")
@@ -106,6 +120,24 @@ func TestRepositoryAllRefsAndLocalProtection(t *testing.T) {
 	if got := fixtureGit(t, tgt, "rev-parse", "HEAD"); got != first {
 		t.Fatal("deleted branch lost", got)
 	}
+	for branch, want := range map[string]string{"main": second, "other": first} {
+		refs := fixtureGit(t, tgt, "for-each-ref", "--format=%(refname)", "refs/panasms/history/")
+		restored := false
+		for _, ref := range strings.Split(refs, "\n") {
+			if strings.HasSuffix(ref, "/remotes/origin/"+branch) && fixtureGit(t, tgt, "rev-parse", ref) == want {
+				fixtureGit(t, tgt, "branch", "restore-"+branch, ref)
+				if fixtureGit(t, tgt, "show", "restore-"+branch+":data") != fixtureGit(t, src, "show", want+":data") {
+					t.Fatal("restore failed", ref)
+				}
+				restored = true
+				break
+			}
+		}
+		if !restored {
+			t.Fatal("missing history", branch)
+		}
+	}
+
 }
 
 func TestRepositoryRefusesExistingFiles(t *testing.T) {
@@ -350,5 +382,36 @@ func TestRepositoryFileManagerLock(t *testing.T) {
 	e := fixture(t)
 	if err = e.updateRepository(context.Background(), Task{Local: dir}, "https://github.com/example/test.git", "main", ""); err == nil {
 		t.Fatal("sync ignored file manager lock")
+	}
+}
+
+func TestRepositoryRetention(t *testing.T) {
+	dir := t.TempDir()
+	fixtureGit(t, dir, "init", "-b", "main")
+	fixtureGit(t, dir, "commit", "--allow-empty", "-m", "test")
+	const root = "refs/panasms/history/"
+	const old = root + "20260101T115959-1234abcd/"
+	keep := []string{root + "20260101T120000-1234abcd/tags/boundary", root + "20250230T120000-1234abcd/tags/bad", old + "notes/test", root + "manual/tags/foo", "refs/tags/live", "refs/heads/main"}
+	expire := []string{old + "tags/old", old + "remotes/origin/topic/nested"}
+	for _, ref := range append(keep, expire...) {
+		fixtureGit(t, dir, "update-ref", ref, "HEAD")
+	}
+	fixtureGit(t, dir, "symbolic-ref", old+"tags/alias", "refs/heads/main")
+	now := time.Date(2026, 1, 31, 12, 0, 0, 0, time.UTC)
+	for _, days := range []int{0, 30, 30} {
+		if err := expireHistory(context.Background(), dir, days, now); err != nil {
+			t.Fatal(err)
+		}
+		refs := "\n" + fixtureGit(t, dir, "for-each-ref", "--format=%(refname)") + "\n"
+		for _, ref := range append(keep, old+"tags/alias") {
+			if !strings.Contains(refs, "\n"+ref+"\n") {
+				t.Fatal("lost", ref)
+			}
+		}
+		for _, ref := range expire {
+			if strings.Contains(refs, "\n"+ref+"\n") != (days == 0) {
+				t.Fatal("unexpected expiry", ref, days)
+			}
+		}
 	}
 }

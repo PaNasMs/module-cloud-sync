@@ -52,10 +52,34 @@ the local working tree even if the remote refs have not changed.
 
 Before fetching updates, old branch/tag tips are retained under
 `refs/panasms/history/<timestamp>/`. These refs retain the corresponding Git objects
-across remote deletions and force-pushes. They are not automatically expired, so
-storage usage grows with history. This is not a byte-for-byte backup of GitHub:
-Git LFS objects, submodule repositories, issues, pull requests and release assets
-are not downloaded. LFS pointer files and submodule references are retained.
+across remote deletions and force-pushes. Cloud Sync keeps these snapshots
+indefinitely by default. To keep 90 days of history, run
+`git config --local panasms.retentionDays 90` in the backup repository.
+Use 0 for unlimited history. The allowed range is 0 to 36500 whole days.
+Invalid values stop the update before the fetch.
+
+After a successful checkout or fast-forward, the task expires branch and tag
+snapshots older than the configured period, measured in UTC. Use **Run now**
+to apply the policy when the remote has no changes. Git checks the object IDs
+in one transaction. Cloud Sync skips symbolic refs and never runs garbage
+collection. Once the last reference expires, Git maintenance may permanently
+remove the objects. Pin any commit you need before shortening retention.
+
+List snapshots with `git for-each-ref --format='%(refname)' refs/panasms/history/`.
+Inspect one with `git show <ref>`. For a branch tip or commit tag, run
+`git branch restored <ref>` to retain the commit without switching branches.
+Verify the contents with `git show restored:path/to/file`.
+
+### Git backup coverage
+
+| Item | Coverage and next decision |
+| --- | --- |
+| Multiple repositories | Use one task and folder per repository. A batch picker would need to preview folder collisions and the 32-task limit, then report each result separately. |
+| Git LFS | Git retains pointers. Downloading objects would require a separate storage budget and verification against each pointer's hash and size. |
+| Submodules | Git retains commit IDs. Back up authorized repositories separately and verify that each pinned commit is reachable. Automatic recursion would require consent for each remote. |
+| Release assets | Git retains tags. Binary downloads would need a separate manifest of release IDs, asset IDs, sizes and checksums, with independent retention. |
+
+Issues and pull requests are outside this backup.
 
 Scheduled checks compare remote refs before reading the archive. Unchanged refs
 do not wake the local data volume; explicit Run now, initial cloning and changed

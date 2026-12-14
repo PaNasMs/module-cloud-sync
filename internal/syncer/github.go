@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -161,9 +162,14 @@ func (e *Engine) createRepositoryTask(ctx context.Context, a Account, p map[stri
 
 // No shell, credential persistence, hooks, global configuration or automatic GC.
 func gitCommand(ctx context.Context, dir, token string, args ...string) ([]byte, error) {
+	return gitInput(ctx, dir, token, "", args...)
+}
+
+func gitInput(ctx context.Context, dir, token, input string, args ...string) ([]byte, error) {
 	options := []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "submodule.recurse=false", "-c", "credential.helper=", "-c", "http.followRedirects=false", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", "-c", "protocol.http.allow=always"}
 	cmd := exec.CommandContext(ctx, "git", append(options, args...)...)
 	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(input)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=/nonexistent", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0", "GIT_LFS_SKIP_SMUDGE=1", "LC_ALL=C", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader", "GIT_CONFIG_VALUE_0=Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+token))}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -335,6 +341,14 @@ func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, t
 	if len(dirty) > 0 {
 		return problem("Local repository changes need attention. Commit or move them, then resume synchronization.")
 	}
+	rawDays, err := run("config", "--local", "--no-includes", "--default=0", "--get", "panasms.retentionDays")
+	if err != nil {
+		return err
+	}
+	days, err := strconv.ParseUint(strings.TrimSuffix(string(rawDays), "\n"), 10, 16)
+	if err != nil || days > 36500 {
+		return problem("Git operation failed. Check connectivity, repository access, local changes and free space, then retry.")
+	}
 	old, err := run("for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/", "refs/tags/")
 	if err != nil {
 		return err
@@ -392,5 +406,40 @@ func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, t
 			return problem("The local branch cannot fast-forward. Local files and previous remote history were preserved.")
 		}
 	}
-	return nil
+	return expireHistory(ctx, t.Local, int(days), time.Now().UTC())
+}
+
+var historyRef = regexp.MustCompile(`^refs/panasms/history/([0-9]{8}T[0-9]{6})-[a-f0-9]{8}/(remotes/origin|tags)/.+$`)
+
+func expireHistory(ctx context.Context, dir string, days int, now time.Time) error {
+	if days <= 0 {
+		return nil
+	}
+	raw, err := gitCommand(ctx, dir, "", "for-each-ref", "--format=%(objectname) %(refname) %(symref)", "refs/panasms/history/")
+	if err != nil {
+		return err
+	}
+	cutoff := now.UTC().AddDate(0, 0, -days)
+	var batch strings.Builder
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		fields := strings.Split(line, " ")
+		if len(fields) != 3 || fields[2] != "" {
+			continue
+		}
+		match := historyRef.FindStringSubmatch(fields[1])
+		if match == nil {
+			continue
+		}
+		stamp, err := time.Parse("20060102T150405", match[1])
+		if err != nil || !stamp.Before(cutoff) {
+			continue
+		}
+		// Git checks every old object ID before committing the transaction.
+		batch.WriteString("delete " + fields[1] + " " + fields[0] + "\n")
+	}
+	if batch.Len() == 0 {
+		return nil
+	}
+	_, err = gitInput(ctx, dir, "", batch.String(), "update-ref", "--no-deref", "--stdin")
+	return err
 }
