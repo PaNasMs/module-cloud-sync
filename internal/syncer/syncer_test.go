@@ -783,3 +783,86 @@ func TestReconnectResumesAuthorizationRecoveryOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestOneDriveAccountAndChanges(t *testing.T) {
+	e := fixture(t)
+	ctx := context.Background()
+	scope := oneDriveScope
+	e.Broker = func(context.Context, string) (external.Access, error) {
+		return external.Access{AccessToken: "fixture", TokenType: "Bearer", ExpiresAt: time.Now().Add(time.Hour), Scope: scope}, nil
+	}
+	const delta = graphRoot + "/root/delta?token="
+	id := "b!test"
+	status := 200
+	calls := 0
+	e.HTTP = doFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Fatal("request binding")
+		}
+		var data any
+		switch r.URL.String() {
+		case graphRoot + "?$select=id,driveType":
+			data = map[string]string{"id": id, "driveType": "business"}
+		case delta + "latest":
+			data = map[string]any{"value": []any{}, "@odata.deltaLink": delta + "a"}
+		case delta + "a":
+			data = map[string]any{"value": []any{map[string]any{"deleted": map[string]any{}}}, "@odata.nextLink": delta + "b"}
+		case delta + "b", delta + "c":
+			data = map[string]any{"value": []any{}, "@odata.deltaLink": delta + "c"}
+		default:
+			t.Fatal("unexpected graph request", r.URL)
+		}
+		return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(marshal(data)))}, nil
+	})
+	input := map[string]any{"provider": "onedrive", "grantId": strings.Repeat("a", 32)}
+	result, err := e.saveAccount(ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input["id"] = result.(map[string]string)["id"]
+	a, err := e.account(input["id"].(string))
+	if err != nil || a.Identity != "business:b!test" || a.Cursor != delta+"a" {
+		t.Fatal(a, err)
+	}
+	path, cleanup, err := e.refreshConfig(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	raw, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(raw), "drive_type = business\ndrive_id = b!test\n") {
+		t.Fatal("missing drive settings", err)
+	}
+	cursor, changed, err := e.poll(ctx, a)
+	if err != nil || !changed || cursor != delta+"c" {
+		t.Fatal(cursor, changed, err)
+	}
+	a.Cursor = cursor
+	if _, changed, err = e.poll(ctx, a); err != nil || changed {
+		t.Fatal(changed, err)
+	}
+	for _, code := range []int{410, 429, 401} {
+		status = code
+		if _, _, err = e.poll(ctx, a); err == nil || (code == 410 && !errors.Is(err, errCursorExpired)) {
+			t.Fatal(code, err)
+		}
+	}
+	status = 200
+	before := calls
+	a.Cursor = "https://other.invalid/v1.0/me/drive/root/delta"
+	if _, _, err = e.poll(ctx, a); err == nil || calls != before {
+		t.Fatal("untrusted cursor")
+	}
+	id = "replacement"
+	if _, err = e.saveAccount(ctx, input); err == nil {
+		t.Fatal("drive changed")
+	}
+	scope = "repo"
+	if _, err = e.ensure(ctx, a, true); err == nil {
+		t.Fatal("wrong grant")
+	}
+	if _, err = oneDriveConfig("business:foo\nclient_id = bad"); err == nil {
+		t.Fatal("invalid drive id")
+	}
+}

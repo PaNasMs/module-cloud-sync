@@ -26,7 +26,7 @@ func (e *Engine) Action(ctx context.Context, p map[string]any) (any, error) {
 		if policy != "both" && policy != "local" && policy != "cloud" {
 			return nil, problem("Invalid conflict preference.")
 		}
-		result, err := e.DB.Exec("INSERT OR REPLACE INTO conflict_policies(account,policy) SELECT id,? FROM accounts WHERE id=? AND provider IN ('drive','dropbox')", policy, id)
+		result, err := e.DB.Exec("INSERT OR REPLACE INTO conflict_policies(account,policy) SELECT id,? FROM accounts WHERE id=? AND provider IN ('drive','dropbox','onedrive')", policy, id)
 		if err != nil {
 			return nil, err
 		}
@@ -151,7 +151,7 @@ func (e *Engine) cloudAction(ctx context.Context, p map[string]any) (any, error)
 				return nil, problem("Local sync folders must not overlap")
 			}
 			left, right := remote, t.Remote
-			if a.Provider == "dropbox" {
+			if a.Provider == "dropbox" || a.Provider == "onedrive" {
 				left, right = strings.ToLower(left), strings.ToLower(right)
 			}
 			if a.ID == t.Account && overlap(left, right) {

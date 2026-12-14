@@ -7,6 +7,7 @@ import {
   mdiCloudSyncOutline,
   mdiGoogleDrive,
   mdiDropbox,
+  mdiMicrosoftOnedrive,
   mdiGithub,
   mdiArrowUp,
   mdiChevronDown,
@@ -113,9 +114,9 @@ type State = {
 type Connection = { id: string; provider: string; email: string; name: string };
 const empty: State = { accounts: [], tasks: [], history: [] };
 const providerIcon = (id: string) =>
-  id === "github" ? mdiGithub : id === "drive" ? mdiGoogleDrive : id === "dropbox" ? mdiDropbox : mdiCloudSyncOutline;
+  id === "github" ? mdiGithub : id === "drive" ? mdiGoogleDrive : id === "onedrive" ? mdiMicrosoftOnedrive : id === "dropbox" ? mdiDropbox : mdiCloudSyncOutline;
 const providerLabel = (id?: string) =>
-  id === "github" ? "GitHub" : id === "drive" ? "Google Drive" : id === "dropbox" ? "Dropbox" : tr("title");
+  id === "github" ? "GitHub" : id === "drive" ? "Google Drive" : id === "onedrive" ? "OneDrive" : id === "dropbox" ? "Dropbox" : tr("title");
 async function api<T>(body?: unknown): Promise<T> {
   const result = await request<T & { error?: string }>(
     "module-api/cloud-sync/" + (body ? "action" : "state"),
@@ -301,7 +302,7 @@ export function CloudSyncPage() {
   const preference = account ? preferences[account.id] ?? currentPolicy : currentPolicy;
   const [dialog, setDialog] = useState<"account" | "task" | null>(null);
   const [reconnect, setReconnect] = useState<Account | null>(null);
-  const [provider, setProvider] = useState<"drive" | "dropbox" | "github">("drive");
+  const [provider, setProvider] = useState<"drive" | "dropbox" | "onedrive" | "github">("drive");
   const [label, setLabel] = useState("");
   const [step, setStep] = useState(1);
   const [taskAccount, setTaskAccount] = useState("");
@@ -404,7 +405,7 @@ export function CloudSyncPage() {
         label:
           label.trim() ||
           linkedConnections.find((c) => c.id === selectedConnectionId)?.email ||
-          (provider === "github" ? "GitHub" : provider === "drive" ? "Google Drive" : "Dropbox"),
+          providerLabel(provider),
         grantId,
       });
       const refreshed = await query.refetch();
@@ -424,7 +425,7 @@ export function CloudSyncPage() {
   }
   function openAccount(current: Account | null) {
     setReconnect(current);
-    setProvider(current?.provider === "github" ? "github" : current?.provider === "dropbox" ? "dropbox" : "drive");
+    setProvider(current?.provider === "onedrive" ? "onedrive" : current?.provider === "github" ? "github" : current?.provider === "dropbox" ? "dropbox" : "drive");
     setLabel(current?.label ?? "");
     setConnectionId("");
     setTaskAccount("");
@@ -760,7 +761,7 @@ export function CloudSyncPage() {
                     {account.label}
                   </p>
                   {account.error && <Notice error>{account.error}</Notice>}
-                  {(account.provider === "drive" || account.provider === "dropbox") && (
+                  {(account.provider === "onedrive" || account.provider === "drive" || account.provider === "dropbox") && (
                     <form className="cloud-policy" onSubmit={event => {
                       event.preventDefault();
                       if (query.isSuccess && !busy && preference !== currentPolicy)
@@ -984,7 +985,7 @@ export function CloudSyncPage() {
                   >
                     <Icon path={mdiArrowUp} />
                   </Button>
-                  <strong>{chosenAccount?.provider === "dropbox" ? "Dropbox" : "Google Drive"}</strong>
+                  <strong>{providerLabel(chosenAccount?.provider)}</strong>
                   <span className="cloud-break">{browsePath || tr("cloudRoot")}</span>
                 </div>
                 <ul className="folder-picker-list">
@@ -1044,7 +1045,7 @@ export function CloudSyncPage() {
                             {tr("chooseAccount")}
                           </option>
                           {state.accounts
-                            .filter((a) => a.provider === "drive" || a.provider === "dropbox" || a.provider === "github")
+                            .filter((a) => a.provider === "onedrive" || a.provider === "drive" || a.provider === "dropbox" || a.provider === "github")
                             .map((a) => (
                               <option key={a.id} value={a.id}>
                                 {a.label}
@@ -1059,11 +1060,12 @@ export function CloudSyncPage() {
                         <label>
                           {tr("provider")}
                           <select value={provider} disabled={!!reconnect} onChange={(event) => {
-                            setProvider(event.target.value as "drive" | "dropbox" | "github"); setConnectionId("");
+                            setProvider(event.target.value as "drive" | "dropbox" | "onedrive" | "github"); setConnectionId("");
                           }}>
                             <option value="drive">Google Drive</option>
                             <option value="dropbox">Dropbox</option>
-<option value="github">GitHub</option>
+                            <option value="onedrive">OneDrive</option>
+                            <option value="github">GitHub</option>
                           </select>
                         </label>
                         <label>
@@ -1107,7 +1109,7 @@ export function CloudSyncPage() {
                             grant={{
                               connectionId: selectedConnectionId,
                               consumer: "cloud-sync",
-                              capability: provider === "github" ? "github-repositories" : provider === "drive" ? "google-drive" : "dropbox-files",
+                              capability: provider === "onedrive" ? "onedrive-files" : provider === "github" ? "github-repositories" : provider === "drive" ? "google-drive" : "dropbox-files",
                             }}
                             onComplete={completeGrant}
                           />
