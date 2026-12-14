@@ -9,8 +9,11 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -265,6 +268,62 @@ func exclusionArgs(paths []string) ([]string, error) {
 	return args, nil
 }
 
+// A prior listing can still contain excluded objects. Treat both sides as
+// new when they rejoin, so absence during isolation cannot become a deletion.
+func forgetExcluded(work string, paths []string) error {
+	ignored := make(map[string]bool, len(paths))
+	for _, name := range paths {
+		ignored[name] = true
+	}
+	files, err := os.ReadDir(work)
+	if err != nil {
+		return err
+	}
+	for _, file := range files {
+		if !strings.HasSuffix(file.Name(), ".path1.lst") && !strings.HasSuffix(file.Name(), ".path2.lst") {
+			continue
+		}
+		if !file.Type().IsRegular() {
+			return problem(unsafeDuplicates)
+		}
+		filename := filepath.Join(work, file.Name())
+		data, err := os.ReadFile(filename)
+		if err != nil {
+			return err
+		}
+		if !bytes.HasPrefix(data, []byte("# bisync listing v1 ")) {
+			return problem(unsafeDuplicates)
+		}
+		var kept bytes.Buffer
+		for line := range bytes.SplitAfterSeq(data, []byte("\n")) {
+			if len(bytes.TrimSpace(line)) == 0 || line[0] == '#' {
+				kept.Write(line)
+				continue
+			}
+			start := bytes.IndexByte(line, '"')
+			if start < 0 {
+				return problem(unsafeDuplicates)
+			}
+			name, err := strconv.Unquote(string(bytes.TrimSpace(line[start:])))
+			if err != nil || !fs.ValidPath(name) {
+				return problem(unsafeDuplicates)
+			}
+			for name != "." && !ignored[name] {
+				name = path.Dir(name)
+			}
+			if name == "." {
+				kept.Write(line)
+			}
+		}
+		if kept.Len() != len(data) {
+			if err := atomicFile(filename, kept.Bytes()); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func (e *Engine) runTask(ctx context.Context, t Task) error {
 	ctx, finish := e.startProgress(ctx, t.ID)
 	defer finish()
@@ -306,6 +365,7 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 	if err != nil {
 		return err
 	}
+	previous := t.Excluded
 	t.Excluded = duplicatePaths(entries)
 	filters, err := exclusionArgs(t.Excluded)
 	if err != nil {
@@ -335,6 +395,14 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 	}
 	if t.Direction == "both" && (t.Initialized < 0 || t.Recovery == "history") {
 		return e.recoverHistory(ctx, a, t, work, check, filters)
+	}
+	if t.Direction == "both" && t.Initialized == 1 && len(previous) > 0 && !slices.Equal(previous, t.Excluded) {
+		if err = check(); err != nil {
+			return err
+		}
+		if err = forgetExcluded(work, previous); err != nil {
+			return err
+		}
 	}
 	args := []string{}
 	if t.Direction == "both" {
