@@ -268,9 +268,19 @@ func exclusionArgs(paths []string) ([]string, error) {
 	return args, nil
 }
 
-// A prior listing can still contain excluded objects. Treat both sides as
-// new when they rejoin, so absence during isolation cannot become a deletion.
-func forgetExcluded(work string, paths []string) error {
+// Forget only one-sided paths. Paired files need their common baseline or
+// rclone 1.60 treats them as two conflicting additions.
+func forgetExcluded(work, local string, paths []string, entries []Entry) error {
+	root, err := os.OpenRoot(local)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	cloud := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		cloud[entry.Path] = true
+	}
+
 	ignored := make(map[string]bool, len(paths))
 	for _, name := range paths {
 		ignored[name] = true
@@ -308,12 +318,23 @@ func forgetExcluded(work string, paths []string) error {
 			if err != nil || !fs.ValidPath(name) {
 				return problem(unsafeDuplicates)
 			}
-			for name != "." && !ignored[name] {
-				name = path.Dir(name)
+			ancestor := name
+			for ancestor != "." && !ignored[ancestor] {
+				ancestor = path.Dir(ancestor)
 			}
-			if name == "." {
-				kept.Write(line)
+			if ancestor != "." {
+				if !cloud[name] {
+					continue
+				}
+				info, err := root.Lstat(name)
+				if os.IsNotExist(err) {
+					continue
+				}
+				if err != nil || !info.Mode().IsRegular() {
+					return problem(unsafeDuplicates)
+				}
 			}
+			kept.Write(line)
 		}
 		if kept.Len() != len(data) {
 			if err := atomicFile(filename, kept.Bytes()); err != nil {
@@ -400,7 +421,12 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 		if err = check(); err != nil {
 			return err
 		}
-		if err = forgetExcluded(work, previous); err != nil {
+		if err = forgetExcluded(work, t.Local, previous, entries); err != nil {
+			return err
+		}
+		// Commit the transition before bisync can establish fresh history. A
+		// failed finishSync must not replay it against a later user deletion.
+		if _, err = e.DB.Exec("INSERT OR REPLACE INTO exclusions(task,paths) VALUES(?,?)", t.ID, marshal(t.Excluded)); err != nil {
 			return err
 		}
 	}

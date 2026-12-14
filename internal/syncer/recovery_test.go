@@ -715,7 +715,7 @@ func TestRealRcloneRejoinCloudOnly(t *testing.T) {
 	if _, err := exec.LookPath("rclone"); err != nil {
 		t.Skip("rclone unavailable")
 	}
-	for _, mode := range []string{"initial", "normal", "history", "stale"} {
+	for _, mode := range []string{"initial", "normal", "history", "stale", "identical", "retry"} {
 		t.Run(mode, func(t *testing.T) {
 			e := fixture(t)
 			task := addTask(t, e, "both")
@@ -738,7 +738,7 @@ func TestRealRcloneRejoinCloudOnly(t *testing.T) {
 			saved := map[string][]byte{}
 			if mode != "initial" {
 				run()
-				if mode == "stale" {
+				if mode == "stale" || mode == "identical" || mode == "retry" {
 					files, _ := filepath.Glob(filepath.Join(e.Root, "tasks", task.ID, "*.lst"))
 					if len(files) != 2 {
 						t.Fatal(files)
@@ -751,8 +751,10 @@ func TestRealRcloneRejoinCloudOnly(t *testing.T) {
 						saved[file] = data
 					}
 				}
-				if err := os.Remove(filepath.Join(task.Local, name)); err != nil {
-					t.Fatal(err)
+				if mode != "identical" {
+					if err := os.Remove(filepath.Join(task.Local, name)); err != nil {
+						t.Fatal(err)
+					}
 				}
 				if mode == "history" {
 					if _, err := e.DB.Exec("UPDATE tasks SET initialized=-1"); err != nil {
@@ -778,6 +780,31 @@ func TestRealRcloneRejoinCloudOnly(t *testing.T) {
 				}
 			}
 			e.Runner = nil
+			if mode == "retry" {
+				if _, err := e.DB.Exec("CREATE TRIGGER fail_completion BEFORE UPDATE OF last_sync ON tasks BEGIN SELECT RAISE(FAIL,'completion failed'); END"); err != nil {
+					t.Fatal(err)
+				}
+				tasks, err := e.tasks()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = e.runTask(context.Background(), tasks[0]); err == nil || !strings.Contains(err.Error(), "completion failed") {
+					t.Fatal(err)
+				}
+				if _, err = e.DB.Exec("DROP TRIGGER fail_completion"); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Remove(filepath.Join(task.Local, name)); err != nil {
+					t.Fatal(err)
+				}
+				run()
+				for _, dir := range []string{task.Local, task.Remote} {
+					if _, err = os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+						t.Fatal("later deletion lost", dir, err)
+					}
+				}
+				return
+			}
 			run()
 			for _, dir := range []string{task.Remote, task.Local} {
 				data, err := os.ReadFile(filepath.Join(dir, name))
