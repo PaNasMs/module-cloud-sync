@@ -1,6 +1,7 @@
 package syncer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -424,9 +425,44 @@ func TestRealRcloneAccountConflictPreference(t *testing.T) {
 	if _, err := exec.LookPath("rclone"); err != nil {
 		t.Skip("rclone unavailable")
 	}
+	exerciseConflictPreference(t, "")
+}
+
+func TestBundledConflictPreference(t *testing.T) {
+	server := os.Getenv("CLOUD_SYNC_TEST_SERVER")
+	if server == "" {
+		t.Skip("requires built server")
+	}
+	exerciseConflictPreference(t, server)
+}
+
+func exerciseConflictPreference(t *testing.T, server string) {
 	for _, policy := range []string{"local", "cloud", "both"} {
 		t.Run(policy, func(t *testing.T) {
 			e := fixture(t)
+			if server != "" {
+				e.Runner = func(ctx context.Context, a Account, args []string, check func() error) ([]byte, error) {
+					// Use the fixture's local remote with the packaged personal-drive client.
+					config := e.config(a)
+					a.Provider, a.Identity = "onedrive", "personal:fixture"
+					if i := slices.Index(args, "--max-delete"); args[0] == "bisync" && i >= 0 && i+1 < len(args) {
+						args = slices.Clone(args)
+						args[i+1] = bisyncLimit(a)
+					}
+					cmd := transferCommand(a, []string{"--config", config, "--use-json-log", "--retries", "1"}, args)
+					cmd.Path = server
+					var logs bytes.Buffer
+					cmd.Stderr = &logs
+					out, err := cmd.Output()
+					if err != nil {
+						t.Fatalf("%s: %v: %s", args[0], err, logs.String())
+					}
+					if args[0] == "bisync" {
+						return logs.Bytes(), nil
+					}
+					return out, nil
+				}
+			}
 			task := addTask(t, e, "both")
 			if _, err := e.DB.Exec("INSERT INTO conflict_policies(account,policy) VALUES(?,?)", accountID, policy); err != nil {
 				t.Fatal(err)

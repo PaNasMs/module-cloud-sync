@@ -929,3 +929,26 @@ func TestRealRcloneVaultFilter(t *testing.T) {
 		t.Fatal("nested folder skipped", err)
 	}
 }
+
+func TestOneDriveTransferRoute(t *testing.T) {
+	for _, tc := range []struct {
+		provider, identity string
+		bundled            bool
+	}{
+		{"onedrive", "personal:abc", true},
+		{"onedrive", "business:abc", false},
+		{"drive", "personal:abc", false},
+		{"dropbox", "abc", false},
+	} {
+		a := Account{Provider: tc.provider, Identity: tc.identity}
+		args := []string{"bisync", "/local", "cloud:", "--max-delete", bisyncLimit(a)}
+		c := transferCommand(a, []string{"--config", "private.conf"}, args)
+		want := "rclone --config private.conf --drive-skip-gdocs --drive-skip-shortcuts bisync /local cloud: --max-delete 5000"
+		if tc.bundled {
+			want = "/proc/self/exe onedrive-transfer --onedrive-upload-cutoff 4M --config private.conf bisync --track-renames --max-delete-renames-aware --color NEVER --conflict-loser pathname --conflict-suffix .path1,.path2 /local cloud: --max-delete 50"
+		}
+		if strings.Join(c.Args, " ") != want {
+			t.Errorf("%s %s: %q", tc.provider, tc.identity, c.Args)
+		}
+	}
+}

@@ -29,10 +29,36 @@ const recoveryMessage = "Two-way sync history will be rebuilt automatically from
 
 const transferSizeMessage = "A transferred file failed its size check. The task will retry automatically."
 
-// maxDelete bounds how many deletions bisync will propagate in one pass. High
-// enough to let deliberate bulk reorganizations sync through, low enough to
-// still stop a run where a side has effectively vanished.
 const maxDelete = "5000"
+
+func personalDrive(a Account) bool {
+	return a.Provider == "onedrive" && strings.HasPrefix(a.Identity, "personal:")
+}
+
+func bisyncLimit(a Account) string {
+	// The bundled bisync accepts a percentage. Plain sync still takes a file count.
+	if personalDrive(a) {
+		return "50"
+	}
+	return maxDelete
+}
+
+func transferCommand(a Account, flags, args []string) *exec.Cmd {
+	if personalDrive(a) {
+		// Re-exec the running worker, even if an upgrade replaced its on-disk path.
+		argv := append([]string{"onedrive-transfer", "--onedrive-upload-cutoff", "4M"}, flags...)
+		if args[0] == "bisync" && !slices.Contains(args, "--resync") {
+			// Keep the conflict names and plain diagnostics the resolver verifies.
+			// Count a promoted version as a rename when applying the deletion limit.
+			argv = append(argv, args[0], "--track-renames", "--max-delete-renames-aware",
+				"--color", "NEVER", "--conflict-loser", "pathname", "--conflict-suffix", ".path1,.path2")
+			args = args[1:]
+		}
+		return exec.Command("/proc/self/exe", append(argv, args...)...)
+	}
+	flags = append(flags, "--drive-skip-gdocs", "--drive-skip-shortcuts")
+	return exec.Command("rclone", append(flags, args...)...)
+}
 
 type Runner func(context.Context, Account, []string, func() error) ([]byte, error)
 
@@ -72,13 +98,12 @@ func (e *Engine) runProcess(ctx context.Context, a Account, args []string, check
 		return nil, err
 	}
 	defer cleanup()
-	argv := []string{"--config", config, "--cache-dir", filepath.Join(e.Root, "cache"), "--contimeout", "15s", "--timeout", "60s", "--retries", "1", "--low-level-retries", "2", "--drive-skip-gdocs", "--drive-skip-shortcuts"}
+	argv := []string{"--config", config, "--cache-dir", filepath.Join(e.Root, "cache"), "--contimeout", "15s", "--timeout", "60s", "--retries", "1", "--low-level-retries", "2"}
 	progress := progressFrom(ctx)
 	if progress != nil {
 		argv = append(argv, "--use-json-log", "--stats", "1s", "--stats-log-level", "NOTICE")
 	}
-	argv = append(argv, args...)
-	cmd := exec.Command("rclone", argv...)
+	cmd := transferCommand(a, argv, args)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out := &limitedBuffer{limit: 32 << 20}
 	logs := &limitedBuffer{limit: 4 << 20}
@@ -124,7 +149,7 @@ func (e *Engine) runProcess(ctx context.Context, a Account, args []string, check
 					diagnostic = strings.ReplaceAll(diagnostic, token.Access.AccessToken, "[redacted]")
 				}
 				_ = atomicFile(filepath.Join(e.Root, a.ID+".last-error.log"), []byte(diagnostic))
-				if a.Provider == "onedrive" && strings.HasPrefix(a.Identity, "personal:") && strings.Contains(diagnostic, invalidVaultHandle) {
+				if personalDrive(a) && strings.Contains(diagnostic, invalidVaultHandle) {
 					if args[0] == "lsjson" && args[1] == "cloud:" && slices.Contains(args, "-R") {
 						if name := vaultFromLog(diagnostic); name != "" {
 							return nil, &vaultListingError{name}
@@ -473,7 +498,7 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 				return problem("For the first two-way sync, one folder must be empty. Use a new folder to avoid initial conflicts.")
 			}
 		}
-		args = []string{"bisync", t.Local, target, "--workdir", work, "--max-delete", maxDelete}
+		args = []string{"bisync", t.Local, target, "--workdir", work, "--max-delete", bisyncLimit(a)}
 		if t.Initialized == 0 {
 			// A stable access marker also keeps empty and single-file histories valid
 			// in rclone 1.60. Never recreate it after initialization: loss must stop sync.

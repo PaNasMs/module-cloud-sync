@@ -148,6 +148,10 @@ func respond(w http.ResponseWriter, code int, message string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "onedrive-transfer" {
+		oneDriveTransfer()
+		return
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		log.Fatal(err)
