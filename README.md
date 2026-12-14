@@ -17,6 +17,13 @@ the catalog are in the [module registry](https://panasms.github.io/module-regist
 an administrator can also upload a signed `.panasms` archive from there. The
 manifest declares the system `rclone` package (1.60 or newer) as a dependency.
 
+For personal OneDrive accounts, the signed module includes the local and
+OneDrive backends and transfer commands from rclone 1.76.1. They run in a
+child process under the account owner's Unix identity. Files smaller than
+4 MiB use a single upload. Two-way sync stops when deletions exceed 50%
+of either side. Other accounts continue to use the system package. No
+host-wide replacement or additional download is needed.
+
 Cloud Sync is currently available to panel administrators only.
 
 ## Connect an account
