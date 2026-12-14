@@ -22,15 +22,26 @@ const conflictStopped = "Cloud Sync could not safely resolve a conflict. Check b
 
 // Only act on a fresh bisync warning. Existing suffixes alone are user files.
 func confirmedConflicts(report []byte, entries []Entry) []string {
+	const bundledPrefix = "- WARNING           New or changed in both paths                - "
 	const prefix = "- WARNING  New or changed in both paths        - "
 	var paths []string
 	var existing map[string]bool
 	for line := range bytes.Lines(report) {
 		var item struct{ Level, Msg, Source string }
-		if json.Unmarshal(line, &item) != nil || item.Level != "warning" || !strings.HasPrefix(item.Source, "bisync/deltas.go:") || !strings.HasPrefix(item.Msg, prefix) {
+		if json.Unmarshal(line, &item) != nil || !strings.HasPrefix(item.Source, "bisync/deltas.go:") {
 			continue
 		}
-		name := strings.TrimPrefix(item.Msg, prefix)
+		var name string
+		var ok bool
+		switch item.Level {
+		case "warning":
+			name, ok = strings.CutPrefix(item.Msg, prefix)
+		case "notice":
+			name, ok = strings.CutPrefix(item.Msg, bundledPrefix)
+		}
+		if !ok {
+			continue
+		}
 		if !fs.ValidPath(name) || name == "." || excluded(strings.SplitN(name, "/", 2)[0]) {
 			continue
 		}

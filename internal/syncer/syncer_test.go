@@ -945,7 +945,7 @@ func TestOneDriveTransferRoute(t *testing.T) {
 		c := transferCommand(a, []string{"--config", "private.conf"}, args)
 		want := "rclone --config private.conf --drive-skip-gdocs --drive-skip-shortcuts bisync /local cloud: --max-delete 5000"
 		if tc.bundled {
-			want = "/proc/self/exe onedrive-transfer --onedrive-upload-cutoff 4M --config private.conf bisync /local cloud: --max-delete 50"
+			want = "/proc/self/exe onedrive-transfer --onedrive-upload-cutoff 4M --config private.conf bisync --track-renames --max-delete-renames-aware --color NEVER --conflict-loser pathname --conflict-suffix .path1,.path2 /local cloud: --max-delete 50"
 		}
 		if strings.Join(c.Args, " ") != want {
 			t.Errorf("%s %s: %q", tc.provider, tc.identity, c.Args)

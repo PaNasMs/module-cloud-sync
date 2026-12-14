@@ -2,6 +2,7 @@ package syncer
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,5 +100,29 @@ func TestNonRegularBisyncLocks(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestRenewedBisyncLock(t *testing.T) {
+	work := t.TempDir()
+	base := filepath.Join(work, "run")
+	for _, tt := range []struct{ session, pid, want string }{
+		{base, deadPID(t), ""},
+		{base, strconv.Itoa(os.Getpid()), activeLockMessage},
+		{base + "-other", deadPID(t), unknownLockMessage},
+		{base, "0", unknownLockMessage},
+	} {
+		raw := fmt.Sprintf(`{"Session":%q,"PID":%q,"TimeRenewed":"2026-01-01T10:00:00Z","TimeExpires":"2026-01-01T10:02:00Z"}`, tt.session, tt.pid)
+		if err := os.WriteFile(base+".lck", []byte(raw), 0600); err != nil {
+			t.Fatal(err)
+		}
+		stale, err := bisyncLocks(work)
+		if tt.want == "" {
+			if !stale || err != nil {
+				t.Fatal(stale, err)
+			}
+		} else if stale || safeError(err) != tt.want {
+			t.Fatal(stale, err)
+		}
 	}
 }

@@ -10,9 +10,9 @@ transfer() {
         --config /dev/null --cache-dir "$work/cache" --retries 1 "$@"
 }
 bisync() {
-    transfer bisync "$work/left" "$work/right" --workdir "$work/history" --max-delete 50 "$@"
+    transfer bisync "$work/left" "$work/right" --track-renames --max-delete-renames-aware --workdir "$work/history" --max-delete 50 "$@"
 }
-bisync --resync
+transfer bisync "$work/left" "$work/right" --workdir "$work/history" --max-delete 50 --resync
 cmp "$work/left/data" "$work/right/data"
 printf 'changed\n' > "$work/right/new"
 bisync --check-access --check-filename access
@@ -25,3 +25,13 @@ transfer cat "$work/sentinel" > "$work/received"
 cmp "$work/received" "$work/left/access"
 transfer copy "$work/right" "$work/backup"
 transfer sync "$work/left" "$work/backup" --max-delete 5000
+
+# Genuine deletions still count, even when rename tracking is enabled.
+mv "$work/left/data" "$work/deleted-data"
+mv "$work/left/new" "$work/deleted-new"
+if bisync --check-access --check-filename access 2>"$work/guard"; then
+    exit 1
+fi
+grep -q 'too many deletes' "$work/guard"
+cmp "$work/deleted-data" "$work/right/data"
+cmp "$work/deleted-new" "$work/right/new"

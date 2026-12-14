@@ -47,6 +47,13 @@ func transferCommand(a Account, flags, args []string) *exec.Cmd {
 	if personalDrive(a) {
 		// Re-exec the running worker, even if an upgrade replaced its on-disk path.
 		argv := append([]string{"onedrive-transfer", "--onedrive-upload-cutoff", "4M"}, flags...)
+		if args[0] == "bisync" && !slices.Contains(args, "--resync") {
+			// Keep the conflict names and plain diagnostics the resolver verifies.
+			// Count a promoted version as a rename when applying the deletion limit.
+			argv = append(argv, args[0], "--track-renames", "--max-delete-renames-aware",
+				"--color", "NEVER", "--conflict-loser", "pathname", "--conflict-suffix", ".path1,.path2")
+			args = args[1:]
+		}
 		return exec.Command("/proc/self/exe", append(argv, args...)...)
 	}
 	flags = append(flags, "--drive-skip-gdocs", "--drive-skip-shortcuts")
