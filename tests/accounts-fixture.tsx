@@ -22,6 +22,8 @@ type Account = {
   error: string;
 };
 type Task = {
+  branch?: string;
+  pushBranch?: string;
   id: string;
   account: string;
   name: string;
@@ -295,6 +297,13 @@ window.fetch = async (input, init) => {
       const account = fixture.accounts.find(item => item.id === body.id);
       if (!account) return Response.json({error: "Account not found"}, {status: 404});
       account.conflictPolicy = String(body.policy);
+      return Response.json({});
+    }
+    if (body.action === "task.push") {
+      const task = fixture.tasks.find(item => item.id === body.id);
+      if (!task || task.direction !== "github" || task.branch !== body.branch)
+        return Response.json({ error: "Task changed" });
+      task.pushBranch = body.enabled ? task.branch : undefined;
       return Response.json({});
     }
     if (body.action === "task.remove") {

@@ -217,5 +217,17 @@
   "conflictArchived": "Cloud Sync applied the account preference and saved the other version in .panasms-cloud-conflicts on the NAS.",
   "invalidPolicy": "Invalid conflict preference.",
   "vaultNotice": "Cloud Sync skips Personal Vault when OneDrive blocks access to it.",
-  "vaultAccess": "OneDrive cannot list this location. Choose a folder outside Personal Vault and check for inaccessible shortcuts."
+  "vaultAccess": "OneDrive cannot list this location. Choose a folder outside Personal Vault and check for inaccessible shortcuts.",
+  "enablePush": "Enable auto-push",
+  "disablePush": "Disable auto-push",
+  "savingPush": "Saving repository settings…",
+  "githubPush": "GitHub ↔ NAS · tracked files",
+  "pushHelp": "After 30 seconds without local edits, the NAS commits and pushes changes and deletions to tracked files. New files stay local.",
+  "pushConfirm": "The NAS will commit and push existing and future edits and deletions to tracked files on this branch, including changes from Drive devices. New files stay local. Anyone with access to the repository can see the commits.",
+  "stopPushConfirm": "The NAS will keep local edits and stop sending commits. Drive will have read-only access to this repository.",
+  "pushConflict": "Check the repository branch, staged changes and remote history before resuming auto-push.",
+  "pushRejected": "GitHub did not confirm the push. Check branch rules and write access, then resume. The NAS kept the commit.",
+  "pushSent": "Cloud Sync pushed tracked changes to GitHub.",
+  "pushStale": "The repository task changed. Refresh its details and try again.",
+  "privateTree": "A tracked path overlaps private Drive data. Remove the reserved path from the repository before resuming."
 }

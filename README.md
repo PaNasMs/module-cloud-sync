@@ -44,7 +44,7 @@ configured separately in Google Cloud.
 ### GitHub repository backups
 
 1. Configure the existing [GitHub OAuth client](https://panasms.github.io/docs/setup/github/) and link your GitHub account in your profile.
-2. Add a GitHub connection in Cloud Sync and approve the `repo` permission. GitHub OAuth grants **read and write** repository access; Cloud Sync only reads and never pushes. An organization may require its own approval.
+2. Add a GitHub connection in Cloud Sync and approve the `repo` permission. GitHub OAuth grants **read and write** repository access. Backups download files by default. An organization may require its own approval.
 3. Select one repository, an empty local folder, then start the task. Use separate tasks for separate repositories. The searchable selector initially loads 50 account repositories. Typing searches GitHub by name (or owner/name), including public repositories and private repositories authorized for the account. Search returns up to 50 matches; narrow the query for more specific results.
 
 New tasks run immediately. All repository tasks then use the shared cron schedule `0 10,18 * * *` (10:00 and 18:00 in the NAS timezone), evaluated by the Go worker without a separate cron daemon. Tasks execute sequentially; an overdue batch runs once after downtime, only between 10:00 and 20:00. Overnight catch-up waits until 10:00. Already running tasks are not interrupted; manual and initial runs remain immediate. Paused tasks remain paused.
@@ -56,6 +56,24 @@ tree. Local edits, diverging commits, detached HEAD or deletion of that branch
 pause the task for review. A deleted or inaccessible remote never deletes the
 local copy. Resume after resolving the reported condition; **Run now** also checks
 the local working tree even if the remote refs have not changed.
+
+#### Optional auto-push
+
+After the first checkout, open the repository task and choose **Enable auto-push**.
+Review the repository and current branch before confirming. This lets PaNas Drive
+write to the working tree. All users and devices with write access to that folder
+can affect the published branch. Enable this only on a trusted working tree.
+
+Cloud Sync waits for 30 seconds of quiet after local changes. It commits edits and
+deletions to tracked files, including changes already on disk when enabled. New
+files stay on the NAS. A rename to an untracked path publishes only the deletion
+of the original path. Remote changes still arrive on scheduled checks or **Run now**.
+
+Cloud Sync pauses for a branch change, staged changes, diverging history or
+competing edits. It never force-pushes. If a push fails, review branch rules and
+permissions. Resume to retry the saved commit. Disable auto-push before switching
+branches or taking over with a Git client. Turning it off leaves local files
+and commits in place. Paused tasks publish nothing until resumed.
 
 Before fetching updates, old branch/tag tips are retained under
 `refs/panasms/history/<timestamp>/`. These refs retain the corresponding Git objects
@@ -88,7 +106,7 @@ Verify the contents with `git show restored:path/to/file`.
 
 Issues and pull requests are outside this backup.
 
-Scheduled checks compare remote refs before reading the archive. Unchanged refs
+For download-only backups, scheduled checks compare remote refs before reading the archive. Unchanged refs
 do not wake the local data volume; explicit Run now, initial cloning and changed
 refs do access it. Commands run as the task owner, with hooks and automatic Git
 maintenance disabled. Tokens are provided through the child environment, never
@@ -157,7 +175,21 @@ Directions:
   stops the task for review instead of being applied. Conflicting versions are
   kept.
 
-Folder requirements:
+### Using the same files with PaNas Drive
+
+With Cloud Sync 0.1.53 and Drive 0.2.1 or later, a Drive folder can contain
+Cloud Sync tasks or share their location. Each transfer locks its local folder.
+If Drive already holds the lock, Cloud Sync leaves the task queued for retry.
+Changes to Drive indexes, staging files and version archives never schedule
+transfers. The transfer and recovery filters skip these private directories.
+Files already copied to a remote by an older release remain there.
+
+Drive can read GitHub and cloud-to-NAS folders. It can write to two-way
+and NAS-to-cloud folders and to GitHub tasks with auto-push enabled. Two-way tasks still propagate deletions and use the
+account's conflict policy. Keep both services running under the same account
+so Drive can check the local paths and directions before changing files.
+
+### Folder requirements
 
 - The NAS folder must be under `/home`, `/srv`, `/mnt` or `/media` on a supported
   Linux filesystem, writable by its owner, with no symbolic links in the path.

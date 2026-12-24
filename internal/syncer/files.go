@@ -142,6 +142,11 @@ func localFolder(value string) (string, error) {
 	if !allowed {
 		return "", problem("Choose a folder inside /home, /srv, /mnt or /media")
 	}
+	for _, part := range strings.Split(value, "/") {
+		if strings.HasPrefix(part, ".panasms-drive-") {
+			return "", problem("Select a folder outside the private Drive data directory")
+		}
+	}
 	resolved, err := filepath.EvalSymlinks(value)
 	if err != nil || resolved != value {
 		return "", problem("Symlink paths are not supported")
@@ -172,10 +177,17 @@ func remoteFolder(s string) (string, error) {
 func overlap(a, b string) bool {
 	return a == b || a == "" || b == "" || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
-func excluded(name string) bool { return strings.HasPrefix(name, ".panasms-cloud-") }
+func excluded(name string) bool {
+	return strings.HasPrefix(name, ".panasms-cloud-") || strings.HasPrefix(name, ".panasms-drive-")
+}
+
+func driveFilters() []string {
+	return []string{"--exclude", ".panasms-drive-*", "--exclude", ".panasms-drive-*/**"}
+}
 
 type watchPath struct{ Path, Task string }
 type Watcher struct {
+	git     map[string]bool
 	fd      int
 	paths   map[int]watchPath
 	Rebuild map[string]bool
@@ -183,7 +195,7 @@ type Watcher struct {
 
 func newWatcher() (*Watcher, error) {
 	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
-	return &Watcher{fd: fd, paths: map[int]watchPath{}, Rebuild: map[string]bool{}}, err
+	return &Watcher{git: map[string]bool{}, fd: fd, paths: map[int]watchPath{}, Rebuild: map[string]bool{}}, err
 }
 func (w *Watcher) Close() { _ = unix.Close(w.fd) }
 func (w *Watcher) Add(path, task string) error {
@@ -194,7 +206,7 @@ func (w *Watcher) Add(path, task string) error {
 		if !d.IsDir() {
 			return nil
 		}
-		if p != path && excluded(d.Name()) {
+		if p != path && (excluded(d.Name()) || w.git[task] && d.Name() == ".git") {
 			return filepath.SkipDir
 		}
 		if len(w.paths) >= 100000 {
@@ -209,6 +221,7 @@ func (w *Watcher) Add(path, task string) error {
 	})
 }
 func (w *Watcher) Remove(task string) {
+	delete(w.git, task)
 	for wd, p := range w.paths {
 		if p.Task == task {
 			_, _ = unix.InotifyRmWatch(w.fd, uint32(wd))
@@ -246,7 +259,7 @@ func (w *Watcher) Drain() (map[string]bool, error) {
 				return affected, problem("Filesystem event queue overflowed. Resume tasks to rebuild monitoring.")
 			}
 			p, ok := w.paths[wd]
-			if !ok || excluded(name) {
+			if !ok || excluded(name) || w.git[p.Task] && name == ".git" {
 				continue
 			}
 			if mask&unix.IN_IGNORED != 0 {
@@ -266,3 +279,21 @@ func (w *Watcher) Drain() (map[string]bool, error) {
 	}
 }
 func uidString(uid uint32) string { return strconv.FormatUint(uint64(uid), 10) }
+
+// Drive takes shared locks on the directories it traverses. Try again on
+// the next worker cycle if a scan or publication already owns this folder.
+func lockFolder(path string) (*os.File, error) {
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{Flags: unix.O_DIRECTORY | unix.O_RDONLY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		if err == unix.EWOULDBLOCK {
+			return nil, errFolderBusy
+		}
+		return nil, err
+	}
+	return f, nil
+}

@@ -21,6 +21,7 @@ import (
 )
 
 var errRotated = errors.New("token rotated")
+var errFolderBusy = errors.New("local folder busy")
 var errPaused = errors.New("task paused")
 
 const legacyRecoveryMessage = "Two-way sync history requires recovery. Preserve both folders and create a new task with an empty destination; automatic reset is disabled."
@@ -426,6 +427,15 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 		return err
 	}
 	filters = append(filters, a.vaultFilters()...)
+	filters = append(filters, driveFilters()...)
+
+	// Keep the entire transfer, including recovery and conflict resolution,
+	// isolated from Drive scans and commits. Remote polling needs no lock.
+	folder, err := lockFolder(t.Local)
+	if err != nil {
+		return err
+	}
+	defer folder.Close()
 	target := "cloud:" + t.Remote
 	if err = os.MkdirAll(work, 0700); err != nil {
 		return err

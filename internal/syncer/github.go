@@ -22,10 +22,13 @@ import (
 var repositoryName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
 
 type repository struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"full_name"`
-	Branch  string `json:"default_branch"`
-	Private bool   `json:"private"`
+	ID          int64  `json:"id"`
+	Name        string `json:"full_name"`
+	Branch      string `json:"default_branch"`
+	Private     bool   `json:"private"`
+	Permissions struct {
+		Push bool `json:"push"`
+	} `json:"permissions"`
 }
 
 func (e *Engine) github(ctx context.Context, a Account, path string, result any) error {
@@ -91,6 +94,15 @@ func (e *Engine) repositories(ctx context.Context, p map[string]any) (any, error
 	return map[string]any{"repositories": result.Items, "more": result.Total > len(result.Items) || result.Incomplete}, err
 }
 
+func repositoryEmpty(entries []os.DirEntry) bool {
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".panasms-drive-") {
+			return false
+		}
+	}
+	return true
+}
+
 func (e *Engine) createRepositoryTask(ctx context.Context, a Account, p map[string]any) (any, error) {
 	remote := str(p, "remote")
 	if !repositoryName.MatchString(remote) || strings.HasSuffix(remote, "/.") || strings.HasSuffix(remote, "/..") {
@@ -108,7 +120,7 @@ func (e *Engine) createRepositoryTask(ctx context.Context, a Account, p map[stri
 	if err != nil {
 		return nil, err
 	}
-	if len(entries) != 0 {
+	if !repositoryEmpty(entries) {
 		return nil, problem("Choose an empty local folder for the repository")
 	}
 	tasks, err := e.tasks()
@@ -235,6 +247,9 @@ func (e *Engine) runRepositoryTask(parent context.Context, t Task) (result error
 	if repo.ID != expected {
 		return problem("GitHub repository identity changed. The local copy has been preserved.")
 	}
+	if t.PushBranch != "" && !repo.Permissions.Push {
+		return problem("GitHub denied access or rate-limited this request. Check repository access and try again later.")
+	}
 	token, err := e.token(ctx, a)
 	if err != nil {
 		return err
@@ -249,7 +264,7 @@ func (e *Engine) runRepositoryTask(parent context.Context, t Task) (result error
 	}
 	hash := sha256.Sum256(refs)
 	snapshot := hex.EncodeToString(hash[:])
-	if t.Initialized == 0 || snapshot != t.Snapshot {
+	if t.Initialized == 0 || snapshot != t.Snapshot || t.PushBranch != "" {
 		if !e.originalVolume(t) {
 			return problem("Local volume changed or is unavailable; reconnect the original volume")
 		}
@@ -298,16 +313,28 @@ func (e *Engine) runRepositoryTask(parent context.Context, t Task) (result error
 	return err
 }
 
+const privateTreeMessage = "A tracked path overlaps private Drive data. Remove the reserved path from the repository before resuming."
+
+func checkRepositoryTree(run func(...string) ([]byte, error), ref string) error {
+	// A status pathspec cannot protect an untracked Drive directory from checkout.
+	paths, err := run("ls-tree", "-r", "--name-only", "-z", ref)
+	if err != nil {
+		return err
+	}
+	for name := range strings.SplitSeq(string(paths), "\x00") {
+		if strings.Contains("/"+name, "/.panasms-drive-") {
+			return problem(privateTreeMessage)
+		}
+	}
+	return nil
+}
+
 func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, token string) error {
-	folder, err := os.Open(t.Local)
+	folder, err := lockFolder(t.Local)
 	if err != nil {
 		return err
 	}
 	defer folder.Close()
-	if err = syscall.Flock(int(folder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return problem("Repository is busy; retry after the file manager finishes")
-	}
-
 	run := func(args ...string) ([]byte, error) { return gitCommand(ctx, t.Local, token, args...) }
 	meta := filepath.Join(t.Local, ".git")
 	info, err := os.Lstat(meta)
@@ -316,7 +343,7 @@ func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, t
 		if e != nil {
 			return e
 		}
-		if len(entries) != 0 {
+		if !repositoryEmpty(entries) {
 			return problem("Choose an empty local folder for the repository")
 		}
 		if _, err = run("init"); err != nil {
@@ -334,11 +361,11 @@ func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, t
 	if err != nil || strings.TrimSpace(string(marker)) != t.ID {
 		return problem("This folder is not the repository created by this task")
 	}
-	dirty, err := run("status", "--porcelain", "--untracked-files=normal")
+	dirty, err := run("status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude,glob)**/.panasms-drive-*/**")
 	if err != nil {
 		return err
 	}
-	if len(dirty) > 0 {
+	if t.PushBranch == "" && len(dirty) > 0 {
 		return problem("Local repository changes need attention. Commit or move them, then resume synchronization.")
 	}
 	rawDays, err := run("config", "--local", "--no-includes", "--default=0", "--get", "panasms.retentionDays")
@@ -374,6 +401,9 @@ func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, t
 	}
 	_, headErr := run("rev-parse", "--verify", "HEAD")
 	if headErr != nil {
+		if t.PushBranch != "" {
+			return problem(pushConflict)
+		}
 		available, refsErr := run("for-each-ref", "--format=%(refname)", "refs/remotes/origin/", "refs/tags/")
 		if refsErr != nil {
 			return refsErr
@@ -387,7 +417,11 @@ func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, t
 		if _, err = run("check-ref-format", "--branch", branch); err != nil {
 			return err
 		}
-		if _, err = run("checkout", "-b", branch, "--track", "origin/"+branch); err != nil {
+		ref := "refs/remotes/origin/" + branch
+		if err = checkRepositoryTree(run, ref); err != nil {
+			return err
+		}
+		if _, err = run("checkout", "-b", branch, "--track", ref); err != nil {
 			return err
 		}
 	} else {
@@ -395,9 +429,22 @@ func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, t
 		if err != nil {
 			return problem("The repository has a detached HEAD. Select a branch and resume synchronization.")
 		}
+		if t.PushBranch != "" && t.PushBranch != strings.TrimSpace(string(current)) {
+			return problem(pushConflict)
+		}
 		ref := "refs/remotes/origin/" + strings.TrimSpace(string(current))
 		if _, err = run("rev-parse", "--verify", ref); err != nil {
 			return problem("The checked-out branch no longer exists on GitHub. Local files and history were preserved.")
+		}
+		for _, tree := range []string{"HEAD", ref} {
+			if err = checkRepositoryTree(run, tree); err != nil {
+				return err
+			}
+		}
+		if t.PushBranch != "" {
+			if err = e.pushTracked(ctx, t, remote, token, ref); err != nil {
+				return err
+			}
 		}
 		if _, err = run("merge-base", "--is-ancestor", "HEAD", ref); err != nil {
 			return problem("The local branch cannot fast-forward. Local files and previous remote history were preserved.")

@@ -30,7 +30,7 @@ func (e *Engine) initialize() error {
 	if _, err := e.DB.Exec("UPDATE tasks SET status='idle',dirty=1 WHERE status='running' AND paused=1 AND recovery=''"); err != nil {
 		return err
 	}
-	_, err := e.DB.Exec("UPDATE tasks SET dirty=1 WHERE paused=0 AND status!='error' AND (direction!='github' OR initialized=0)")
+	_, err := e.DB.Exec("UPDATE tasks SET dirty=1 WHERE paused=0 AND status!='error' AND (direction!='github' OR initialized=0 OR id IN (SELECT task FROM git_push))")
 	return err
 }
 func (e *Engine) pauseError(id string, err error) {
@@ -87,7 +87,7 @@ func (e *Engine) monitor(ctx context.Context) {
 			}
 			active := map[string]bool{}
 			for _, t := range tasks {
-				if t.Paused != 0 || t.Direction == "github" {
+				if t.Paused != 0 || t.Direction == "github" && t.PushBranch == "" {
 					continue
 				}
 				active[t.ID] = true
@@ -97,6 +97,7 @@ func (e *Engine) monitor(ctx context.Context) {
 						continue
 					}
 					if _, err = e.Local(t.Local); err == nil {
+						w.git[t.ID] = t.PushBranch != ""
 						err = w.Add(t.Local, t.ID)
 					}
 					if err != nil {
@@ -128,6 +129,9 @@ func (e *Engine) monitor(ctx context.Context) {
 				delete(w.Rebuild, id)
 			}
 			for id := range affected {
+				if w.git[id] {
+					_, _ = e.DB.Exec("UPDATE git_push SET ready=? WHERE task=?", time.Now().Unix()+30, id)
+				}
 				_, _ = e.DB.Exec("UPDATE tasks SET dirty=1 WHERE id=?", id)
 			}
 		}
@@ -270,7 +274,7 @@ func (e *Engine) cycle(ctx context.Context, next map[string]time.Time, failures 
 		return
 	}
 	for _, t := range tasks {
-		if t.Paused != 0 || t.Dirty == 0 || t.Status == "error" || blocked[t.Account] {
+		if t.Paused != 0 || t.Dirty == 0 || t.PushAfter > time.Now().Unix() || t.Status == "error" || blocked[t.Account] {
 			continue
 		}
 		lock := e.accountLock(t.Account)
@@ -278,7 +282,7 @@ func (e *Engine) cycle(ctx context.Context, next map[string]time.Time, failures 
 			continue
 		}
 		defer lock.Unlock()
-		r, err := e.DB.Exec("UPDATE tasks SET status='running',dirty=0,error='' WHERE id=? AND paused=0 AND dirty=1 AND status!='error'", t.ID)
+		r, err := e.DB.Exec("UPDATE tasks SET status='running',dirty=0,error='' WHERE id=? AND paused=0 AND dirty=1 AND status!='error' AND COALESCE((SELECT branch FROM git_push WHERE task=tasks.id),'')=? AND COALESCE((SELECT ready FROM git_push WHERE task=tasks.id),0)<=?", t.ID, t.PushBranch, time.Now().Unix())
 		if err != nil {
 			return
 		}
@@ -290,7 +294,9 @@ func (e *Engine) cycle(ctx context.Context, next map[string]time.Time, failures 
 		err = e.runTask(ctx, t)
 		busy(false)
 		if err != nil {
-			if errors.Is(err, errPaused) {
+			if errors.Is(err, errFolderBusy) {
+				_, _ = e.DB.Exec("UPDATE tasks SET status='queued',dirty=1,error='' WHERE id=?", t.ID)
+			} else if errors.Is(err, errPaused) {
 				_, _ = e.DB.Exec("UPDATE tasks SET status='idle',dirty=1,error='' WHERE id=?", t.ID)
 			} else {
 				e.pauseError(t.ID, err)
@@ -374,6 +380,19 @@ func (e *Engine) Serve(ctx context.Context, busy func(bool)) error {
 			requestCtx, requestCancel := context.WithTimeout(ctx, 140*time.Second)
 			defer requestCancel()
 			switch req.Mode {
+			case "sync-roots":
+				// Share local folder policy with the same Linux user's Drive worker.
+				// Never include account data, remote paths or transfer history.
+				var tasks []Task
+				tasks, err = e.tasks()
+				roots := make(map[string]string, len(tasks))
+				for _, task := range tasks {
+					roots[task.Local] = task.Direction
+					if task.PushBranch != "" {
+						roots[task.Local] = "both"
+					}
+				}
+				result = roots
 			case "state":
 				result, err = e.State()
 			case "action":

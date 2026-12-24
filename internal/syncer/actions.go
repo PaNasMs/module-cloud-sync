@@ -16,6 +16,9 @@ func (e *Engine) Action(ctx context.Context, p map[string]any) (any, error) {
 	if kind == "local.mkdir" {
 		return e.createLocalFolder(str(p, "path"), str(p, "name"))
 	}
+	if kind == "task.push" {
+		return e.setPush(p)
+	}
 	if strings.HasPrefix(kind, "task.") && kind != "task.create" {
 		return e.taskAction(kind, str(p, "id"))
 	}

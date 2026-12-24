@@ -71,7 +71,8 @@ type Account = {
 };
 type Task = {
   progress?: SyncProgress;
- branch?: string;
+  branch?: string;
+  pushBranch?: string;
   id: string;
   account: string;
   name: string;
@@ -321,17 +322,24 @@ export function CloudSyncPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState<{
-    action: "account.remove" | "task.remove";
+    action: "account.remove" | "task.remove" | "task.push";
+    branch?: string;
+    enabled?: boolean;
     id: string;
     name: string;
     failure?: string;
     uncertain?: boolean;
   } | null>(null);
   const disconnecting = confirm?.action === "account.remove";
-  const targetPresent = disconnecting
+  const changingPush = confirm?.action === "task.push";
+  const targetPresent = changingPush
+    ? state.tasks.some(t => t.id === confirm.id && t.status !== "running" &&
+        (confirm.enabled ? !t.pushBranch && t.branch === confirm.branch : t.pushBranch === confirm.branch))
+    : disconnecting
     ? state.accounts.some(item => item.id === confirm?.id)
     : state.tasks.some(item => item.id === confirm?.id);
-  const removalLabel = tr(disconnecting ? "disconnect" : "removeTask");
+  const confirmLabel = changingPush ? tr(confirm.enabled ? "enablePush" : "disablePush")
+    : tr(disconnecting ? "disconnect" : "removeTask");
 
   const connectionsQuery = useQuery({
     queryKey: ["external-connections"],
@@ -348,6 +356,11 @@ export function CloudSyncPage() {
       const result = await api<{ id?: string }>(body);
       const refreshed = await query.refetch();
       if (!mounted.current) return;
+      if (body.action === "task.push") {
+        const updated = refreshed.data?.tasks.find(t => t.id === body.id);
+        if (refreshed.isError || !updated || (updated.pushBranch || "") !== (body.enabled ? body.branch : ""))
+          throw Error(tr("pushStale"));
+      }
       if (body.action === "account.conflicts") {
         const updated = refreshed.data?.accounts.find(item => item.id === body.id);
         if (refreshed.isError || updated?.conflictPolicy !== body.policy) throw Error(tr("policyUnconfirmed"));
@@ -660,9 +673,17 @@ export function CloudSyncPage() {
                   {selectedTask ? (
                     <>
                       {selectedTask.direction === "github" && <>
-                        <p>{tr("github")}</p>
+                        <p>{tr(selectedTask.pushBranch ? "githubPush" : "github")}</p>
                         <dl className="cloud-review"><dt>{tr("repositoryBranch")}</dt><dd>{selectedTask.branch || "—"}</dd><dt>{tr("repositorySchedule")}</dt><dd>{tr("repositoryScheduleHelp")}</dd></dl>
-                        <p className="muted">{tr("repositoryHelp")}</p>
+                        <p className="muted">{tr(selectedTask.pushBranch ? "pushHelp" : "repositoryHelp")}</p>
+                        {selectedTask.branch && <Button
+                          disabled={!query.isSuccess || busy || selectedTask.status === "running"}
+                          onClick={() => setConfirm({
+                            action: "task.push", id: selectedTask.id, enabled: !selectedTask.pushBranch,
+                            branch: selectedTask.pushBranch || selectedTask.branch,
+                            name: selectedTask.remote + " · " + (selectedTask.pushBranch || selectedTask.branch),
+                          })}
+                        >{tr(selectedTask.pushBranch ? "disablePush" : "enablePush")}</Button>}
                       </>}
                       <div className="cloud-paths">
                         <div>
@@ -671,7 +692,7 @@ export function CloudSyncPage() {
                         </div>
                         <Icon
                           path={
-                            selectedTask.direction === "both"
+                            selectedTask.direction === "both" || selectedTask.pushBranch
                               ? mdiSwapHorizontal
                               : selectedTask.direction === "upload"
                                 ? mdiArrowRight
@@ -689,7 +710,7 @@ export function CloudSyncPage() {
                       </div>
                       <dl className="cloud-review">
                         <dt>{tr("direction")}</dt>
-                        <dd>{tr(selectedTask.direction)}</dd>
+                        <dd>{tr(selectedTask.pushBranch ? "githubPush" : selectedTask.direction)}</dd>
                         <dt>{tr("status")}</dt>
                         <dd>
                           {tr(taskStatus(selectedTask))}
@@ -1218,16 +1239,16 @@ export function CloudSyncPage() {
           <Dialog.Overlay className="dialog-overlay" />
           <DialogContent
             busy={busy}
-            message={tr(disconnecting ? "disconnecting" : "removingTask")}
+            message={tr(changingPush ? "savingPush" : disconnecting ? "disconnecting" : "removingTask")}
             className="settings-dialog confirm-dialog"
             header={
               <>
                 {" "}
-                <Dialog.Title>{removalLabel}</Dialog.Title>
+                <Dialog.Title>{confirmLabel}</Dialog.Title>
                 <Dialog.Description>
                   <strong style={{ overflowWrap: "anywhere" }}>{confirm?.name}</strong>
                   <br />
-                  {tr("preserveFiles")}
+                  {tr(changingPush ? (confirm.enabled ? "pushConfirm" : "stopPushConfirm") : "preserveFiles")}
                 </Dialog.Description>{" "}
               </>
             }
@@ -1241,11 +1262,11 @@ export function CloudSyncPage() {
                   {tr("cancel")}
                 </Button>
                 <Button
-                  className="danger"
+                  className={changingPush ? "primary" : "danger"}
                   disabled={busy || !targetPresent || confirm?.uncertain || query.isError}
-                  onClick={() => confirm && void perform({ action: confirm.action, id: confirm.id })}
+                  onClick={() => confirm && void perform({ action: confirm.action, id: confirm.id, branch: confirm.branch, enabled: confirm.enabled })}
                 >
-                  {confirm?.failure ? tr(disconnecting ? "retryDisconnect" : "retryRemove") : removalLabel}
+                  {!changingPush && confirm?.failure ? tr(disconnecting ? "retryDisconnect" : "retryRemove") : confirmLabel}
                 </Button>
               </div>
             }
@@ -1255,7 +1276,7 @@ export function CloudSyncPage() {
           >
             {!busy && confirm && (
               !targetPresent || query.isError || confirm.uncertain ? (
-                <Notice error>{confirm.failure} {tr("checkRemoval")}</Notice>
+                <Notice error>{confirm.failure} {tr(changingPush ? "pushStale" : "checkRemoval")}</Notice>
               ) : confirm.failure && (
                 <Notice error>{confirm.failure}</Notice>
               )
