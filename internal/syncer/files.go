@@ -142,6 +142,11 @@ func localFolder(value string) (string, error) {
 	if !allowed {
 		return "", problem("Choose a folder inside /home, /srv, /mnt or /media")
 	}
+	for _, part := range strings.Split(value, "/") {
+		if strings.HasPrefix(part, ".panasms-drive-") {
+			return "", problem("Select a folder outside the private Drive data directory")
+		}
+	}
 	resolved, err := filepath.EvalSymlinks(value)
 	if err != nil || resolved != value {
 		return "", problem("Symlink paths are not supported")
@@ -172,7 +177,13 @@ func remoteFolder(s string) (string, error) {
 func overlap(a, b string) bool {
 	return a == b || a == "" || b == "" || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
 }
-func excluded(name string) bool { return strings.HasPrefix(name, ".panasms-cloud-") }
+func excluded(name string) bool {
+	return strings.HasPrefix(name, ".panasms-cloud-") || strings.HasPrefix(name, ".panasms-drive-")
+}
+
+func driveFilters() []string {
+	return []string{"--exclude", ".panasms-drive-*", "--exclude", ".panasms-drive-*/**"}
+}
 
 type watchPath struct{ Path, Task string }
 type Watcher struct {
@@ -266,3 +277,21 @@ func (w *Watcher) Drain() (map[string]bool, error) {
 	}
 }
 func uidString(uid uint32) string { return strconv.FormatUint(uint64(uid), 10) }
+
+// Drive takes shared locks on the directories it traverses. Try again on
+// the next worker cycle if a scan or publication already owns this folder.
+func lockFolder(path string) (*os.File, error) {
+	fd, err := unix.Openat2(unix.AT_FDCWD, path, &unix.OpenHow{Flags: unix.O_DIRECTORY | unix.O_RDONLY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS})
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), path)
+	if err = unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		f.Close()
+		if err == unix.EWOULDBLOCK {
+			return nil, errFolderBusy
+		}
+		return nil, err
+	}
+	return f, nil
+}

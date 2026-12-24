@@ -91,6 +91,15 @@ func (e *Engine) repositories(ctx context.Context, p map[string]any) (any, error
 	return map[string]any{"repositories": result.Items, "more": result.Total > len(result.Items) || result.Incomplete}, err
 }
 
+func repositoryEmpty(entries []os.DirEntry) bool {
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".panasms-drive-") {
+			return false
+		}
+	}
+	return true
+}
+
 func (e *Engine) createRepositoryTask(ctx context.Context, a Account, p map[string]any) (any, error) {
 	remote := str(p, "remote")
 	if !repositoryName.MatchString(remote) || strings.HasSuffix(remote, "/.") || strings.HasSuffix(remote, "/..") {
@@ -108,7 +117,7 @@ func (e *Engine) createRepositoryTask(ctx context.Context, a Account, p map[stri
 	if err != nil {
 		return nil, err
 	}
-	if len(entries) != 0 {
+	if !repositoryEmpty(entries) {
 		return nil, problem("Choose an empty local folder for the repository")
 	}
 	tasks, err := e.tasks()
@@ -299,15 +308,11 @@ func (e *Engine) runRepositoryTask(parent context.Context, t Task) (result error
 }
 
 func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, token string) error {
-	folder, err := os.Open(t.Local)
+	folder, err := lockFolder(t.Local)
 	if err != nil {
 		return err
 	}
 	defer folder.Close()
-	if err = syscall.Flock(int(folder.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return problem("Repository is busy; retry after the file manager finishes")
-	}
-
 	run := func(args ...string) ([]byte, error) { return gitCommand(ctx, t.Local, token, args...) }
 	meta := filepath.Join(t.Local, ".git")
 	info, err := os.Lstat(meta)
@@ -316,7 +321,7 @@ func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, t
 		if e != nil {
 			return e
 		}
-		if len(entries) != 0 {
+		if !repositoryEmpty(entries) {
 			return problem("Choose an empty local folder for the repository")
 		}
 		if _, err = run("init"); err != nil {
@@ -334,7 +339,7 @@ func (e *Engine) updateRepository(ctx context.Context, t Task, remote, branch, t
 	if err != nil || strings.TrimSpace(string(marker)) != t.ID {
 		return problem("This folder is not the repository created by this task")
 	}
-	dirty, err := run("status", "--porcelain", "--untracked-files=normal")
+	dirty, err := run("status", "--porcelain", "--untracked-files=normal", "--", ".", ":(exclude,glob)**/.panasms-drive-*/**")
 	if err != nil {
 		return err
 	}

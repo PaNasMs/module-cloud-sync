@@ -221,7 +221,7 @@ func (e *Engine) listing(ctx context.Context, a Account, remote string) (string,
 }
 
 func (e *Engine) scan(ctx context.Context, a *Account, remote string) (string, []Entry, error) {
-	args := []string{"lsjson", "cloud:" + remote, "-R", "--hash"}
+	args := append([]string{"lsjson", "cloud:" + remote, "-R", "--hash"}, driveFilters()...)
 	raw, err := e.run(ctx, *a, append(args, a.vaultFilters()...), nil)
 	var vault *vaultListingError
 	if remote == "" && a.vault == "" && errors.As(err, &vault) {

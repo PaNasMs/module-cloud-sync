@@ -290,7 +290,7 @@ func (e *Engine) cycle(ctx context.Context, next map[string]time.Time, failures 
 		err = e.runTask(ctx, t)
 		busy(false)
 		if err != nil {
-			if errors.Is(err, errPaused) {
+			if errors.Is(err, errPaused) || errors.Is(err, errFolderBusy) {
 				_, _ = e.DB.Exec("UPDATE tasks SET status='idle',dirty=1,error='' WHERE id=?", t.ID)
 			} else {
 				e.pauseError(t.ID, err)
@@ -374,6 +374,16 @@ func (e *Engine) Serve(ctx context.Context, busy func(bool)) error {
 			requestCtx, requestCancel := context.WithTimeout(ctx, 140*time.Second)
 			defer requestCancel()
 			switch req.Mode {
+			case "sync-roots":
+				// Share local folder policy with the same Linux user's Drive worker.
+				// Never include account data, remote paths or transfer history.
+				var tasks []Task
+				tasks, err = e.tasks()
+				roots := make(map[string]string, len(tasks))
+				for _, task := range tasks {
+					roots[task.Local] = task.Direction
+				}
+				result = roots
 			case "state":
 				result, err = e.State()
 			case "action":

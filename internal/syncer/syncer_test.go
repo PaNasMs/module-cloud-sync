@@ -310,6 +310,10 @@ func TestRevocationAlwaysReapsRclone(t *testing.T) {
 }
 func TestWorkerRPCAndShutdown(t *testing.T) {
 	e := fixture(t)
+	task := addTask(t, e, "both")
+	if _, err := e.DB.Exec("UPDATE tasks SET paused=1"); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- e.Serve(ctx, func(bool) {}) }()
@@ -331,6 +335,18 @@ func TestWorkerRPCAndShutdown(t *testing.T) {
 	var result State
 	if err = json.NewDecoder(conn).Decode(&result); err != nil {
 		t.Fatal(err)
+	}
+	conn.Close()
+	conn, err = net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.NewEncoder(conn).Encode(map[string]string{"mode": "sync-roots"}); err != nil {
+		t.Fatal(err)
+	}
+	var roots map[string]string
+	if err = json.NewDecoder(conn).Decode(&roots); err != nil || len(roots) != 1 || roots[task.Local] != "both" {
+		t.Fatal(roots, err)
 	}
 	conn.Close()
 	cancel()
@@ -949,6 +965,110 @@ func TestOneDriveTransferRoute(t *testing.T) {
 		}
 		if strings.Join(c.Args, " ") != want {
 			t.Errorf("%s %s: %q", tc.provider, tc.identity, c.Args)
+		}
+	}
+}
+
+func TestDriveLockAndWatch(t *testing.T) {
+	e := fixture(t)
+	task := addTask(t, e, "both")
+	folder, err := os.Open(task.Local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer folder.Close()
+	if err = syscall.Flock(int(folder.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	e.Runner = func(_ context.Context, _ Account, args []string, _ func() error) ([]byte, error) {
+		if args[0] == "lsjson" {
+			return []byte("[]"), nil
+		}
+		if err := syscall.Flock(int(folder.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != syscall.EWOULDBLOCK {
+			t.Fatalf("transfer unlocked: %v", err)
+		}
+		return nil, nil
+	}
+	if err = e.runTask(context.Background(), task); !errors.Is(err, errFolderBusy) {
+		t.Fatal(err)
+	}
+	if err = syscall.Flock(int(folder.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.runTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	if err = syscall.Flock(int(folder.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	w, err := newWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	if err = w.Add(task.Local, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(task.Local, ".panasms-drive-1000")
+	if err = os.Mkdir(private, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(private, "index"), []byte("index"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if changes, err := w.Drain(); err != nil || len(changes) != 0 {
+		t.Fatal(changes, err)
+	}
+	if err = os.Rename(filepath.Join(private, "index"), filepath.Join(task.Local, "published")); err != nil {
+		t.Fatal(err)
+	}
+	if changes, err := w.Drain(); err != nil || !changes[task.ID] {
+		t.Fatal(changes, err)
+	}
+}
+
+func TestDrivePrivateStateStaysLocal(t *testing.T) {
+	if _, err := exec.LookPath("rclone"); err != nil {
+		t.Skip("rclone unavailable")
+	}
+	e := fixture(t)
+	task := addTask(t, e, "both")
+	for _, root := range []string{task.Local, task.Remote} {
+		for _, dir := range []string{"", "nested"} {
+			private := filepath.Join(root, dir, ".panasms-drive-1000")
+			if err := os.MkdirAll(private, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(private, filepath.Base(root)), []byte("private"), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(task.Remote, "nested", "document"), []byte("cloud"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.runTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	task.Initialized = 1
+	if err := os.WriteFile(filepath.Join(task.Local, "from-drive"), []byte("published"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.runTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{task.Local, task.Remote} {
+		for _, dir := range []string{"", "nested"} {
+			files, err := os.ReadDir(filepath.Join(root, dir, ".panasms-drive-1000"))
+			if err != nil || len(files) != 1 || files[0].Name() != filepath.Base(root) {
+				t.Fatal(root, files, err)
+			}
+		}
+		for name, want := range map[string]string{"nested/document": "cloud", "from-drive": "published"} {
+			raw, err := os.ReadFile(filepath.Join(root, name))
+			if err != nil || string(raw) != want {
+				t.Fatal(name, err)
+			}
 		}
 	}
 }

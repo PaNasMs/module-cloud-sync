@@ -157,7 +157,21 @@ Directions:
   stops the task for review instead of being applied. Conflicting versions are
   kept.
 
-Folder requirements:
+### Using the same files with PaNas Drive
+
+With Cloud Sync 0.1.53 and Drive 0.2.1 or later, a Drive folder can contain
+Cloud Sync tasks or share their location. Each transfer locks its local folder.
+If Drive already holds the lock, Cloud Sync leaves the task queued for retry.
+Changes to Drive indexes, staging files and version archives never schedule
+transfers. The transfer and recovery filters skip these private directories.
+Files already copied to a remote by an older release remain there.
+
+Drive can read GitHub and cloud-to-NAS folders. It can also write to two-way
+and NAS-to-cloud folders. Two-way tasks still propagate deletions and use the
+account's conflict policy. Keep both services running under the same account
+so Drive can check the local paths and directions before changing files.
+
+### Folder requirements
 
 - The NAS folder must be under `/home`, `/srv`, `/mnt` or `/media` on a supported
   Linux filesystem, writable by its owner, with no symbolic links in the path.

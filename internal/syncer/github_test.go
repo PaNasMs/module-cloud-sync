@@ -36,6 +36,13 @@ func fixtureGit(t *testing.T, dir string, args ...string) string {
 func TestRepositoryAllRefsAndLocalProtection(t *testing.T) {
 	e := fixture(t)
 	tgt := t.TempDir()
+	private := filepath.Join(tgt, ".panasms-drive-1000")
+	if err := os.Mkdir(private, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(private, "index"), []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	src := t.TempDir()
 	fixtureGit(t, src, "init", "-b", "main")
 	os.WriteFile(filepath.Join(src, "data"), []byte("first"), 0664)
