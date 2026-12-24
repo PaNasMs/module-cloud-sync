@@ -408,6 +408,43 @@ async function accountButton(test, label) {
 try {
   for (const lang of languages) {
     for (const theme of ["light", "dark"]) {
+      const test = await setup({lang, theme, sync: taskOne, account: accountOne});
+      const {page, text} = test;
+      await page.evaluate(id => {
+        const fixture = window.cloudAccountFixture;
+        const task = fixture.tasks.find(item => item.id === id);
+        fixture.accounts.find(item => item.id === task.account).provider = "github";
+        Object.assign(task, {direction: "github", branch: "main", remote: "example/project", status: "idle"});
+      }, taskOne);
+      await test.refresh();
+      const toggle = label => page.getByRole("button", {name: label, exact: true});
+      const dialog = page.getByRole("dialog");
+      await toggle(text.enablePush).press("Enter");
+      await expect(dialog).toContainText("example/project · main");
+      await expect(dialog).toContainText(text.pushConfirm);
+      for (const width of [320, 390, 768, 1024, 1440]) {
+        await page.setViewportSize({width, height: 800});
+        assert.ok(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      }
+      await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      assert.equal((await apiState(test)).writes.length, 0);
+      for (const label of [text.enablePush, text.disablePush]) {
+        await toggle(label).click();
+        await dialog.getByRole("button", {name: label, exact: true}).click();
+        await expect(dialog).toHaveCount(0);
+        if (label === text.enablePush) await expect(page.getByText(text.pushHelp)).toBeVisible();
+      }
+      await expect(toggle(text.enablePush)).toBeVisible();
+      assert.deepEqual((await apiState(test)).writes.map(w => w.body), [true, false].map(enabled =>
+        ({action: "task.push", id: taskOne, branch: "main", enabled})));
+      await assertClean(test, 2);
+      await page.close();
+    }
+  }
+  console.log("PASS GitHub auto-push consent, cancellation, branch, enable and disable");
+  for (const lang of languages) {
+    for (const theme of ["light", "dark"]) {
       const test = await setup({lang, theme, width: theme === "light" ? 320 : 1440, sync: taskOne, account: accountOne});
       const {page, text} = test;
       const update = async (state) => {

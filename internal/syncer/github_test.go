@@ -422,3 +422,134 @@ func TestRepositoryRetention(t *testing.T) {
 		}
 	}
 }
+
+func TestTrackedAutoPush(t *testing.T) {
+	e := fixture(t)
+	ctx := context.Background()
+	task := addTask(t, e, "github")
+	if _, err := e.DB.Exec("INSERT INTO git_tasks(task,repository_id,branch) VALUES(?,123,'main')", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.DB.Exec("UPDATE tasks SET initialized=1,status='idle' WHERE id=?", task.ID); err != nil {
+		t.Fatal(err)
+	}
+	src := task.Remote
+	fixtureGit(t, src, "init", "-b", "main")
+	write := func(dir, name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(src, "document", "initial")
+	write(src, "deleted", "file")
+	fixtureGit(t, src, "add", ".")
+	fixtureGit(t, src, "commit", "-m", "original")
+	fixtureGit(t, src, "config", "receive.denyCurrentBranch", "updateInstead")
+	fixtureGit(t, src, "config", "http.receivepack", "true")
+	execPath := fixtureGit(t, src, "--exec-path")
+	server := httptest.NewServer(&cgi.Handler{Path: filepath.Join(execPath, "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + src, "GIT_HTTP_EXPORT_ALL=1"}})
+	defer server.Close()
+	remote := server.URL + "/.git"
+	syncRepo := func() error { return e.updateRepository(ctx, task, remote, "main", "") }
+	if err := syncRepo(); err != nil {
+		t.Fatal(err)
+	}
+	toggle := func(enabled bool, branch string) error {
+		_, err := e.Action(ctx, map[string]any{"action": "task.push", "id": task.ID, "enabled": enabled, "branch": branch})
+		return err
+	}
+	if err := toggle(true, "other"); err == nil {
+		t.Fatal("enabled stale branch")
+	}
+	if err := toggle(true, "main"); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := e.tasks()
+	if err != nil || len(tasks) != 1 || tasks[0].PushBranch != "main" || tasks[0].PushAfter <= time.Now().Unix() {
+		t.Fatal(tasks, err)
+	}
+	task = tasks[0]
+	write(task.Local, "document", "from Drive")
+	write(task.Local, "new-secret", "local only")
+	if err := os.Remove(filepath.Join(task.Local, "deleted")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncRepo(); err != nil {
+		t.Fatal(err)
+	}
+	if names := fixtureGit(t, src, "ls-tree", "-r", "--name-only", "HEAD"); names != "document" {
+		t.Fatal(names)
+	}
+	if got := fixtureGit(t, src, "show", "HEAD:document"); got != "from Drive" {
+		t.Fatal(got)
+	}
+	tip := fixtureGit(t, src, "rev-parse", "HEAD")
+	if err := syncRepo(); err != nil {
+		t.Fatal(err)
+	}
+	if fixtureGit(t, src, "rev-parse", "HEAD") != tip {
+		t.Fatal("empty commit")
+	}
+	fixtureGit(t, task.Local, "add", "new-secret")
+	if err := syncRepo(); safeError(err) != pushConflict {
+		t.Fatal("staged addition accepted", err)
+	}
+	fixtureGit(t, task.Local, "restore", "--staged", "new-secret")
+	fixtureGit(t, task.Local, "switch", "-c", "other")
+	if err := syncRepo(); safeError(err) != pushConflict {
+		t.Fatal("wrong branch", err)
+	}
+	fixtureGit(t, task.Local, "switch", "main")
+	fixtureGit(t, src, "config", "http.receivepack", "false")
+	write(task.Local, "document", "retry this")
+	if err := syncRepo(); safeError(err) != pushRejected {
+		t.Fatal("expected push failure", err)
+	}
+	saved := fixtureGit(t, task.Local, "rev-parse", "HEAD")
+	if saved == tip {
+		t.Fatal("lost commit")
+	}
+	fixtureGit(t, src, "config", "http.receivepack", "true")
+	if err := syncRepo(); err != nil {
+		t.Fatal(err)
+	}
+	if fixtureGit(t, src, "rev-parse", "HEAD") != saved {
+		t.Fatal("retry changed commit")
+	}
+	write(src, "document", "upstream")
+	fixtureGit(t, src, "commit", "-am", "remote update")
+	write(task.Local, "document", "local collision")
+	if err := syncRepo(); safeError(err) != pushConflict {
+		t.Fatal("divergent edits", err)
+	}
+	if got, _ := os.ReadFile(filepath.Join(task.Local, "document")); string(got) != "local collision" {
+		t.Fatal("lost local edit")
+	}
+	if got := fixtureGit(t, src, "show", "HEAD:document"); got != "upstream" {
+		t.Fatal("overwrote remote")
+	}
+	if err := os.MkdirAll(filepath.Join(src, "nested/.panasms-drive-1000"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write(src, "nested/.panasms-drive-1000/index", "remote index")
+	fixtureGit(t, src, "add", ".")
+	fixtureGit(t, src, "commit", "-m", "reserved path")
+	if err := syncRepo(); safeError(err) != privateTreeMessage {
+		t.Fatal("reserved path in merge", err)
+	}
+	if _, err := os.Stat(filepath.Join(task.Local, "nested")); !os.IsNotExist(err) {
+		t.Fatal("published reserved tree")
+	}
+	fresh := Task{ID: newID(), Local: t.TempDir()}
+	if err := e.updateRepository(ctx, fresh, remote, "main", ""); safeError(err) != privateTreeMessage {
+		t.Fatal("reserved path in checkout", err)
+	}
+	if err := toggle(false, "main"); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err = e.tasks()
+	if err != nil || tasks[0].PushBranch != "" {
+		t.Fatal("disable", err)
+	}
+}

@@ -187,6 +187,7 @@ func driveFilters() []string {
 
 type watchPath struct{ Path, Task string }
 type Watcher struct {
+	git     map[string]bool
 	fd      int
 	paths   map[int]watchPath
 	Rebuild map[string]bool
@@ -194,7 +195,7 @@ type Watcher struct {
 
 func newWatcher() (*Watcher, error) {
 	fd, err := unix.InotifyInit1(unix.IN_NONBLOCK | unix.IN_CLOEXEC)
-	return &Watcher{fd: fd, paths: map[int]watchPath{}, Rebuild: map[string]bool{}}, err
+	return &Watcher{git: map[string]bool{}, fd: fd, paths: map[int]watchPath{}, Rebuild: map[string]bool{}}, err
 }
 func (w *Watcher) Close() { _ = unix.Close(w.fd) }
 func (w *Watcher) Add(path, task string) error {
@@ -205,7 +206,7 @@ func (w *Watcher) Add(path, task string) error {
 		if !d.IsDir() {
 			return nil
 		}
-		if p != path && excluded(d.Name()) {
+		if p != path && (excluded(d.Name()) || w.git[task] && d.Name() == ".git") {
 			return filepath.SkipDir
 		}
 		if len(w.paths) >= 100000 {
@@ -220,6 +221,7 @@ func (w *Watcher) Add(path, task string) error {
 	})
 }
 func (w *Watcher) Remove(task string) {
+	delete(w.git, task)
 	for wd, p := range w.paths {
 		if p.Task == task {
 			_, _ = unix.InotifyRmWatch(w.fd, uint32(wd))
@@ -257,7 +259,7 @@ func (w *Watcher) Drain() (map[string]bool, error) {
 				return affected, problem("Filesystem event queue overflowed. Resume tasks to rebuild monitoring.")
 			}
 			p, ok := w.paths[wd]
-			if !ok || excluded(name) {
+			if !ok || excluded(name) || w.git[p.Task] && name == ".git" {
 				continue
 			}
 			if mask&unix.IN_IGNORED != 0 {

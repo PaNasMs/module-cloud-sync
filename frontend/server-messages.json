@@ -302,5 +302,25 @@
   {
     "key": "vaultAccess",
     "en": "OneDrive cannot list this location. Choose a folder outside Personal Vault and check for inaccessible shortcuts."
+  },
+  {
+    "key": "pushConflict",
+    "en": "Check the repository branch, staged changes and remote history before resuming auto-push."
+  },
+  {
+    "key": "pushRejected",
+    "en": "GitHub did not confirm the push. Check branch rules and write access, then resume. The NAS kept the commit."
+  },
+  {
+    "key": "pushSent",
+    "en": "Cloud Sync pushed tracked changes to GitHub."
+  },
+  {
+    "key": "pushStale",
+    "en": "The repository task changed. Refresh its details and try again."
+  },
+  {
+    "key": "privateTree",
+    "en": "A tracked path overlaps private Drive data. Remove the reserved path from the repository before resuming."
   }
 ]
