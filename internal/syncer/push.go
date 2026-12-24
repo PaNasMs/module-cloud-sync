@@ -139,8 +139,16 @@ func (e *Engine) pushTracked(ctx context.Context, t Task, remote, token, ref str
 	if _, err = e.DB.Exec("UPDATE git_push SET pending='' WHERE task=?", t.ID); err != nil {
 		return err
 	}
-	if _, err = run("update-ref", ref, pending, base); err != nil {
+	// Git may already have advanced the tracking ref on a successful push.
+	// Keep the compare-and-swap for versions that leave it at the fetched tip.
+	current, err := run("rev-parse", "--verify", ref)
+	if err != nil {
 		return err
+	}
+	if current != pending {
+		if _, err = run("update-ref", ref, pending, base); err != nil {
+			return problem(pushConflict)
+		}
 	}
 	return e.event(t.ID, "success", pushSent)
 }

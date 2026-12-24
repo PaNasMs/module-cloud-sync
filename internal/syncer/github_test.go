@@ -476,7 +476,7 @@ func TestTrackedAutoPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := syncRepo(); err != nil {
-		t.Fatal(err)
+		t.Fatalf("first push: %v (local %s, tracking %s, remote %s)", err, fixtureGit(t, task.Local, "rev-parse", "HEAD"), fixtureGit(t, task.Local, "rev-parse", "refs/remotes/origin/main"), fixtureGit(t, src, "rev-parse", "HEAD"))
 	}
 	if names := fixtureGit(t, src, "ls-tree", "-r", "--name-only", "HEAD"); names != "document" {
 		t.Fatal(names)
