@@ -414,7 +414,8 @@ func (e *Engine) runTask(ctx context.Context, t Task) error {
 	if _, err = e.ensure(ctx, a, true); err != nil {
 		return err
 	}
-	listingCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	// A full recursive listing can exceed the account poll window on large trees.
+	listingCtx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	snapshot, entries, err := e.scan(listingCtx, &a, t.Remote)
 	cancel()
 	if err != nil {

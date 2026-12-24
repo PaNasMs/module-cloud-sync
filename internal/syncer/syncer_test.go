@@ -969,6 +969,28 @@ func TestOneDriveTransferRoute(t *testing.T) {
 	}
 }
 
+func TestTaskScanDeadline(t *testing.T) {
+	e := fixture(t)
+	task := addTask(t, e, "both")
+	for _, limit := range []time.Duration{time.Hour, time.Minute} {
+		start := time.Now()
+		parent, cancel := context.WithTimeout(context.Background(), limit)
+		window := min(limit, 15*time.Minute)
+		e.Runner = func(ctx context.Context, _ Account, args []string, _ func() error) ([]byte, error) {
+			deadline, ok := ctx.Deadline()
+			if args[0] != "lsjson" || !ok || deadline.Before(start.Add(window)) || deadline.After(time.Now().Add(window)) {
+				t.Fatalf("unexpected command or deadline: %s %v, want lsjson with %v timeout", args[0], deadline, window)
+			}
+			return nil, context.DeadlineExceeded
+		}
+		err := e.runTask(parent, task)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestDriveLockAndWatch(t *testing.T) {
 	e := fixture(t)
 	task := addTask(t, e, "both")
